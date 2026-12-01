@@ -44,21 +44,28 @@ function [fdr_db, delta_f_mhz, otr_db, info] = fdr_sm337_vec_rev1(tx_off_mhz, tx
 %     info         struct: otr_approx_db (eq. 6 with K = 10), b_t_mhz and
 %                  b_r_mhz (3 dB bandwidths), n_nodes, f_lim_mhz
 %
-%   Method: the integrals are evaluated with the trapezoidal rule on one
-%   nonuniform node set that holds every transmitter breakpoint, every
+%   Method: the integrals are evaluated on one nonuniform node set that holds every transmitter breakpoint, every
 %   receiver breakpoint shifted by each separation, and a log-spaced fill
-%   between them. The integrand is smooth between nodes, so the node set
+%   between them. Each segment between nodes integrates as an exponential
+%   (linear in dB) with fdr_logtrap_rev1, which is exact across steep mask
+%   steps such as a channel-edge drop of 50 dB in 0.1 MHz, where the
+%   trapezoidal rule overcounts the power. The node set
 %   resolves sub-kHz breakpoints (for example pulsed-radar emission masks)
 %   without the millions of uniform samples that FDR_ModelII_vector_rev2
 %   needs. All separations are evaluated as one matrix operation.
 %   Built-ins considered: conv and xcorr need a uniform grid at the finest
-%   breakpoint spacing; integral is exact but loops over separations.
+%   breakpoint spacing; integral is exact but loops over separations;
+%   trapz is linear between nodes and takes one x for all columns.
 %
 %   Source: Rec. ITU-R SM.337-6 (10/2008), Annex 1, eqs. (2) to (6),
 %   https://www.itu.int/rec/R-REC-SM.337-6-200810-I/en
 %   Ported from nicklasorte/2dot7_agent_retuning (branch fdr-sm337, commit
 %   3f35f3c), itself ported from nicklasorte/Basic_Functions
 %   FDR_ModelII_vector_rev2 (same curve convention and curve model).
+%   Change from the 2dot7_agent_retuning copy: segment integration uses
+%   fdr_logtrap_rev1 instead of the trapezoidal rule. The trapezoidal rule
+%   read FDR up to 0.12 dB low at 75 to 90 MHz on the 7GHz_OOBE_FDR base
+%   station mask (tests/test_fdr_workflow_rev1.m).
 
 arguments
     tx_off_mhz (1,:) double {mustBeFinite, mustBeNonempty}
@@ -101,11 +108,11 @@ end
 % holds that curve's breakpoints. Column k of the node matrix is the TX
 % template (centered at 0) plus the RX template centered at -df(k), where
 % |H(f + df)|^2 peaks, sorted and clamped to the window. Every column has
-% the same length, so all separations integrate in one trapz call.
+% the same length, so all separations integrate in one call.
 tx_t = fdr_node_template_rev1(tx, f_lim, opts.pts_per_decade);
 rx_t = fdr_node_template_rev1(rx, f_lim, opts.pts_per_decade);
 p_t = 10 .^ (-fdr_curve_level_rev1(tx, tx_t) / 10);          % P(f) on its own template
-num = trapz(tx_t, p_t);                          % eq. (2) numerator
+num = fdr_logtrap_rev1(tx_t, p_t);               % eq. (2) numerator
 
 den = zeros(numel(df_u), 1);
 n_rows = numel(tx_t) + numel(rx_t) + 2;
@@ -117,9 +124,9 @@ for k0 = 1:n_per_block:numel(df_u)              % blocks only bound memory
     p = 10 .^ (-fdr_curve_level_rev1(tx, nodes) / 10);               % P(f)
     h2 = 10 .^ (-fdr_curve_level_rev1(rx, nodes + df_u(k).') / 10);  % |H(f + df)|^2
     y = p .* h2;
-    % Trapezoidal rule down each column. trapz needs one vector of x for all
-    % columns; here every column has its own nodes.
-    den(k) = sum(diff(nodes, 1, 1) .* (y(1:end-1, :) + y(2:end, :)), 1).' / 2;
+    % Each column has its own nodes; segments integrate as exponentials
+    % (linear in dB), which is exact across steep mask steps.
+    den(k) = fdr_logtrap_rev1(nodes, y);
 end
 if any(den <= 0)
     error("fdr337:noCoupling", ...
@@ -131,7 +138,7 @@ fdr_db = fdr_db(:);
 
 % On-tune rejection (eq. 4) and the eq. (6) approximation, K = 10
 nodes0 = sort([tx_t; rx_t]);
-otr_db = 10 * log10(num / trapz(nodes0, ...
+otr_db = 10 * log10(num / fdr_logtrap_rev1(nodes0, ...
     10 .^ (-(fdr_curve_level_rev1(tx, nodes0) + fdr_curve_level_rev1(rx, nodes0)) / 10)));
 info.b_t_mhz = fdr_curve_bandwidth_rev1(tx, 3);
 info.b_r_mhz = fdr_curve_bandwidth_rev1(rx, 3);

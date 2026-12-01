@@ -311,3 +311,36 @@ otr_exact = 10 * log10(num / (2 * (g0 + mid + last)));
 r = fdr_sm337_reference_rev1([10*f0 f0 0], [st 0 0], [10*g0 g0 0], [sr 0 0], 0, L);
 tc.verifyEqual(r, otr_exact, "AbsTol", 1e-6);
 end
+
+% ---------------- fdr_logtrap_rev1 ----------------
+function test_logtrap_exact_for_exponential(tc)
+% A 52 dB drop over 0.1 MHz, linear in dB: exact with two nodes
+x = [50; 50.1];
+y = 10 .^ (-[0; 52] / 10);
+k = 52 / 10 * log(10) / 0.1;                        % decay rate (1/MHz)
+exact = (1 - exp(-k * 0.1)) / k;
+tc.verifyEqual(fdr_logtrap_rev1(x, y), exact, "RelTol", 1e-12);
+tc.verifyGreaterThan(trapz(x, y) / exact, 5);       % trapezoid overcounts
+end
+
+function test_logtrap_constant_and_linear_limits(tc)
+x = (0:0.5:3).';
+tc.verifyEqual(fdr_logtrap_rev1(x, 2 * ones(size(x))), 6, "AbsTol", 1e-12);
+tc.verifyEqual(fdr_logtrap_rev1(x, exp(x)), exp(3) - 1, "RelTol", 1e-12);
+end
+
+function test_logtrap_columns_own_nodes(tc)
+x = [0 0; 1 2; 2 4];
+y = ones(3, 2);
+tc.verifyEqual(fdr_logtrap_rev1(x, y), [2; 4], "AbsTol", 1e-12);
+tc.verifyEqual(fdr_logtrap_rev1((0:2).', ones(3, 2)), [2; 2], "AbsTol", 1e-12);
+end
+
+function test_logtrap_zero_values_fall_back(tc)
+tc.verifyEqual(fdr_logtrap_rev1([0; 1; 2], [0; 1; 0]), 1, "AbsTol", 1e-12);
+end
+
+function test_logtrap_errors_and_single_node(tc)
+tc.verifyError(@() fdr_logtrap_rev1(ones(3, 2), ones(2, 2)), "fdr337:sizeMismatch");
+tc.verifyEqual(fdr_logtrap_rev1([1 2], [3 4]), [0; 0]);
+end
