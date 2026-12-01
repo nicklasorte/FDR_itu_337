@@ -1,34 +1,52 @@
-function [off_mhz, att_db] = fdr_mask_from_psd_rev1(offset_mhz, level_db)
-%FDR_MASK_FROM_PSD_REV1 Turn a PSD or EIRP mask into an FDR curve.
+function [off_mhz, att_db] = fdr_mask_from_psd_rev1(offset_mhz, level_db, tol_db)
+%FDR_MASK_FROM_PSD_REV1 Turn a PSD or EIRP mask (absolute levels) into an FDR curve.
+%
 %   [off_mhz, att_db] = fdr_mask_from_psd_rev1(offset_mhz, level_db)
-%   converts a one-sided spectrum given as absolute levels (for example
-%   EIRP PSD in dBm/MHz against offset from center in MHz) into the curve
-%   convention of fdr_sm337_vec_rev1:
+%   [off_mhz, att_db] = fdr_mask_from_psd_rev1(offset_mhz, level_db, tol_db)
+%
+%   Converts a one-sided spectrum given as absolute levels, for example
+%   EIRP PSD in dBm/MHz against offset from the channel center in MHz,
+%   into the curve convention of fdr_sm337_vec_rev1:
 %
 %     off_mhz  offsets (MHz), strictly descending, ending at 0 (row)
-%     att_db   positive attenuation below the peak (dB), ending at 0 (row)
+%     att_db   attenuation below the on-tune level (dB, positive),
+%              ending at 0 (row)
 %
-%   att_db = max(level_db) - level_db, so the peak level is 0 dB. This is
-%   the normalize-and-flip step in 7GHz_OOBE_FDR init_test_oobe_fdr_rev4.
+%   att_db = level at 0 MHz - level_db. This is the normalize-and-flip
+%   step in 7GHz_OOBE_FDR init_test_oobe_fdr_rev4. FDR uses only the shape
+%   of the spectrum, so the absolute level drops out.
 %
 %   Inputs:
-%     offset_mhz  one-sided offsets (MHz), nonnegative, unique, any order,
-%                 and must include 0
-%     level_db    level (dB-based unit) at each offset, finite
+%     offset_mhz  one-sided offsets (MHz): nonnegative, unique, any order,
+%                 must include 0
+%     level_db    level at each offset (any dB unit), finite
+%     tol_db      optional, default 0. A level above the on-tune level by
+%                 up to tol_db (rounding noise, such as 70.8000001 next to
+%                 70.8) is treated as equal to it. Larger excesses error.
 %
 %   Errors (instead of silently fixing the mask):
 %     fdr337:lengthMismatch   inputs differ in length
 %     fdr337:noOnTune         no 0 MHz offset
 %     fdr337:duplicateOffset  repeated offsets
-%     fdr337:peakNotOnTune    level at 0 MHz is below the peak, so the
-%                             curve can't end at (0 MHz, 0 dB)
+%     fdr337:peakNotOnTune    some level is more than tol_db above the
+%                             level at 0 MHz, so the curve can't be
+%                             attenuation below an on-tune peak
 %   Non-finite levels (for example NaN gaps between the channel edge and
-%   the first OOBE segment) fail the mustBeFinite check: fill or remove
-%   them before calling.
+%   the first OOBE segment) fail the MATLAB mustBeFinite validator: fill
+%   or remove them first.
+%
+%   Example:
+%     [off, att] = fdr_mask_from_psd_rev1([0 50 50.1 70 70.1 250], ...
+%         [70.8 70.8 19.2 19.2 2.2 2.2]);
+%     fdr_db = fdr_sm337_vec_rev1(off, att, rx_off, rx_att, ...
+%         struct("delta_f_mhz", 125, "tx_slope_db_dec", -60));
+%
+%   See also fdr_sm337_vec_rev1.
 
 arguments
     offset_mhz double {mustBeVector, mustBeFinite, mustBeNonnegative}
     level_db double {mustBeVector, mustBeFinite}
+    tol_db (1,1) double {mustBeNonnegative, mustBeFinite} = 0
 end
 offset_mhz = offset_mhz(:).';
 level_db = level_db(:).';
@@ -44,12 +62,18 @@ if numel(unique(offset_mhz)) ~= numel(offset_mhz)
     error("fdr337:duplicateOffset", "offset_mhz has repeated values.");
 end
 
-att = max(level_db) - level_db;
+% Attenuation relative to the on-tune level.
+level_0 = level_db(offset_mhz == 0);
+att = level_0 - level_db;
+excess = -min(att);                     % how far the highest level is above on-tune
+if excess > tol_db
+    error("fdr337:peakNotOnTune", ...
+        ["The level at 0 MHz is %.6g dB below the peak; the curve must peak at " ...
+         "0 MHz. If this is rounding noise, pass tol_db >= %.6g."], excess, excess);
+end
+att = max(att, 0);                      % rounding noise within tol_db -> 0 dB
+
+% Library convention: offsets descending to 0.
 [off_mhz, order] = sort(offset_mhz, "descend");
 att_db = att(order);
-if att_db(end) ~= 0
-    error("fdr337:peakNotOnTune", ...
-        "The level at 0 MHz is %.6g dB below the peak; the curve must end at (0 MHz, 0 dB).", ...
-        att_db(end));
-end
 end

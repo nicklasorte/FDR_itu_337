@@ -6,8 +6,12 @@ function fdr_db = fdr_sm337_reference_rev1(tx_off, tx_att, rx_off, rx_att, delta
 %   on |f| <= f_lim with integral(), one separation at a time, using its
 %   own curve evaluator (written separately from fdr_sm337_vec_rev1). Slow
 %   and exact to the quadrature tolerance; use only in tests.
+%   f_lim is a scalar window (MHz) for every separation, or a vector with
+%   one window per element of delta_f (the default of fdr_sm337_vec_rev1
+%   is per separation; pass its info.f_lim_mhz).
 %   Slopes are attenuation increase per decade beyond the outermost point;
-%   [] uses the last two points.
+%   [] uses the last two points. A curve with one nonzero breakpoint uses
+%   the outer slope inside it too, as the library does.
 
 if nargin < 7, tx_slope = []; end
 if nargin < 8, rx_slope = []; end
@@ -15,12 +19,15 @@ p = @(f) 10 .^ (-curve_db(tx_off, tx_att, tx_slope, f) / 10);
 h2 = @(f) 10 .^ (-curve_db(rx_off, rx_att, rx_slope, f) / 10);
 bt = tx_off(tx_off > 0);
 br = rx_off(rx_off > 0);
-num = seg_integral(p, sort([-bt, 0, bt]), f_lim);
+if isscalar(f_lim)
+    f_lim = repmat(f_lim, size(delta_f));
+end
 fdr_db = zeros(size(delta_f));
 for k = 1:numel(delta_f)
     d = abs(delta_f(k));
+    num = seg_integral(p, sort([-bt, 0, bt]), f_lim(k));
     wp = sort([-bt, 0, bt, -br - d, -d, br - d]);
-    den = seg_integral(@(f) p(f) .* h2(f + d), wp, f_lim);
+    den = seg_integral(@(f) p(f) .* h2(f + d), wp, f_lim(k));
     fdr_db(k) = 10 * log10(num / den);
 end
 end
@@ -43,11 +50,15 @@ x = abs(f);
 o = off(end-1:-1:1);           % ascending nonzero offsets
 v = att(end-1:-1:1);
 if isempty(slope)
-    s_out = (v(end) - v(end-1)) / log10(o(end) / o(end-1));
+    s_out = max(0, (v(end) - v(end-1)) / log10(o(end) / o(end-1)));
 else
     s_out = abs(slope);
 end
-s_in = (v(2) - v(1)) / log10(o(2) / o(1));
+if numel(o) >= 2
+    s_in = (v(2) - v(1)) / log10(o(2) / o(1));
+else
+    s_in = s_out;                  % one breakpoint: outer slope inside too
+end
 a = zeros(size(x));
 for i = 1:numel(x)
     if x(i) == 0

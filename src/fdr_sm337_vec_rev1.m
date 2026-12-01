@@ -1,148 +1,239 @@
 function [fdr_db, delta_f_mhz, otr_db, info] = fdr_sm337_vec_rev1(tx_off_mhz, tx_att_db, rx_off_mhz, rx_att_db, opts)
-%FDR_SM337_VEC_REV1 Frequency dependent rejection, Rec. ITU-R SM.337-6 Annex 1 eq. (2), vectorized.
+%FDR_SM337_VEC_REV1 Frequency dependent rejection, Rec. ITU-R SM.337-6 Annex 1, vectorized.
+%
 %   [fdr_db, delta_f_mhz, otr_db, info] = fdr_sm337_vec_rev1(tx_off_mhz,
-%   tx_att_db, rx_off_mhz, rx_att_db, opts) returns
+%       tx_att_db, rx_off_mhz, rx_att_db, opts)
+%
+%   Computes the frequency dependent rejection (FDR) of a receiver against
+%   a transmitter for every frequency separation in one call:
 %
 %       FDR(df) = 10*log10( int P(f) df / int P(f) |H(f + df)|^2 df )
 %
-%   for every frequency separation df in delta_f_mhz, where P is the
-%   transmitter emission spectrum and |H|^2 the receiver selectivity, both
-%   in power. FDR = OTR + OFR (eq. 3); OTR is FDR at df = 0.
+%   P(f) is the transmitter emission spectrum and |H(f)|^2 the receiver
+%   selectivity, both in linear power and both normalized to 0 dB at
+%   their peak. df is the separation between the transmitter and receiver
+%   tuned frequencies (MHz). FDR is in dB and is nonnegative. Subtract it
+%   from the co-channel interference level (SM.337-6 eq. 1):
+%       I = Pt + Gt + Gr - Lb(d) - FDR(df)
 %
-%   Curves (same convention as FDR_ModelII_app and FDR_ModelII_vector_rev2):
-%     tx_off_mhz, rx_off_mhz  one-sided offsets from center (MHz), strictly
-%                             descending and ending at 0
-%     tx_att_db, rx_att_db    positive attenuation (dB) at each offset,
-%                             ending at 0
-%   Between breakpoints the level is linear in dB against log10(|offset|).
-%   Inside the innermost nonzero breakpoint the level continues at the slope
-%   of the two innermost breakpoints, clamped at 0 dB (no gain); when the
-%   innermost breakpoint is at 0 dB this is flat at 0 dB. Beyond the
-%   outermost breakpoint it continues at opts.tx_slope_db_dec or
-%   opts.rx_slope_db_dec (attenuation increase per decade, positive), or,
-%   when empty, at the slope of the last two breakpoints. Both curves are
-%   symmetric about center.
+%   FDR = OTR + OFR (eq. 3). The on-tune rejection OTR is FDR at df = 0
+%   (eq. 4); the off-frequency rejection OFR(df) is FDR(df) - OTR.
 %
-%   opts (struct, all fields optional):
-%     delta_f_mhz      separations to evaluate (default 0:step_mhz:max
-%                      breakpoint offset + 1 MHz). Negative values return
-%                      the same FDR as their absolute value.
-%     step_mhz         default grid step (default 1)
-%     tx_slope_db_dec  default [] (extrapolate from the last two points)
-%     rx_slope_db_dec  default []
-%     f_lim_mhz        integration limit |f| <= f_lim_mhz (default 2 x
-%                      (largest offset or separation + 1 MHz), the window
-%                      FDR_ModelII_vector_rev2 uses)
-%     pts_per_decade   log-spaced fill density (default 400)
-%     max_matrix       largest node-by-separation block evaluated at once
-%                      (default 2e7 elements)
+%   ---------------------------------------------------------------------
+%   INPUTS
+%   ---------------------------------------------------------------------
+%   tx_off_mhz  TX emission mask offsets from center (MHz), one-sided,
+%               strictly descending, last value 0. Row or column.
+%   tx_att_db   TX attenuation below the peak (dB, positive) at each
+%               offset, last value 0.
+%   rx_off_mhz  RX selectivity offsets (MHz), same rules.
+%   rx_att_db   RX attenuation (dB), same rules.
+%   opts        struct, every field optional (see fdr_opts_rev1):
+%     delta_f_mhz      separations (MHz). Default 0 : step_mhz : (largest
+%                      breakpoint offset + 1). Negative values give the same
+%                      FDR as their absolute value. Any shape; outputs are
+%                      columns in column-major order of the input.
+%     step_mhz         step of the default grid (MHz). Default 1.
+%     tx_slope_db_dec  TX outer slope (dB/decade, sign ignored). Default []
+%                      = slope of the two outermost points.
+%     rx_slope_db_dec  RX outer slope. Default [].
+%     f_lim_mhz        integration window |f| <= f_lim_mhz (MHz) for all
+%                      separations. Default [] = per separation,
+%                      2 x (max(largest breakpoint offset, |df|) + 1 MHz),
+%                      so FDR at one separation doesn't depend on which
+%                      other separations are in the same call. A given
+%                      window must cover the TX mask and the RX curve at
+%                      the largest separation, or the call errors.
+%     pts_per_decade   integration node density. Default 400.
+%     max_matrix       largest node-by-separation block in memory.
+%                      Default 2e7 elements. Doesn't change results.
+%     max_separations  most separations allowed per call. Default 1e6.
 %
-%   Outputs:
-%     fdr_db       FDR (dB), same size as delta_f_mhz (column)
-%     delta_f_mhz  separations (MHz), column
-%     otr_db       on-tune rejection, FDR at df = 0 (eq. 4)
-%     info         struct: otr_approx_db (eq. 6 with K = 10), b_t_mhz and
-%                  b_r_mhz (3 dB bandwidths), n_nodes, f_lim_mhz
+%   Curve model, both curves (details in fdr_make_curve_rev1):
+%     - linear in dB against log10(|offset|) between breakpoints
+%     - beyond the outermost breakpoint, continues at the outer slope
+%     - inside the innermost breakpoint, continues at the slope of the two
+%       innermost breakpoints until it reaches 0 dB (the "knee"), then is
+%       flat at 0 dB down to 0 MHz
+%     - symmetric about center, never below 0 dB (no gain)
 %
-%   Method: the integrals are evaluated on one nonuniform node set that holds every transmitter breakpoint, every
-%   receiver breakpoint shifted by each separation, and a log-spaced fill
-%   between them. Each segment between nodes integrates as an exponential
-%   (linear in dB) with fdr_logtrap_rev1, which is exact across steep mask
-%   steps such as a channel-edge drop of 50 dB in 0.1 MHz, where the
-%   trapezoidal rule overcounts the power. The node set
-%   resolves sub-kHz breakpoints (for example pulsed-radar emission masks)
-%   without the millions of uniform samples that FDR_ModelII_vector_rev2
-%   needs. All separations are evaluated as one matrix operation.
+%   ---------------------------------------------------------------------
+%   OUTPUTS
+%   ---------------------------------------------------------------------
+%   fdr_db       FDR (dB), column, one value per separation
+%   delta_f_mhz  separations (MHz), column, as evaluated
+%   otr_db       on-tune rejection (dB), eq. (4)
+%   info         struct:
+%     otr_approx_db  eq. (6) with K = 10: max(0, 10*log10(B_T/B_R)); NaN
+%                    when either 3 dB bandwidth is undefined
+%     b_t_mhz        TX 3 dB bandwidth (MHz), two-sided
+%     b_r_mhz        RX 3 dB bandwidth (MHz), two-sided
+%     n_nodes        integration nodes per separation
+%     f_lim_mhz      integration window per separation (MHz), column, same
+%                    order as delta_f_mhz
+%
+%   ---------------------------------------------------------------------
+%   EXAMPLE
+%   ---------------------------------------------------------------------
+%     setup_fdr337_rev1();
+%     [fdr_db, df] = fdr_sm337_vec_rev1([22 6.85 2.2 0.45 0.34 0], ...
+%         [60 40 20 3 0 0], [24 16 3 1 0.5 0], [90 60 40 20 3 0], ...
+%         struct("delta_f_mhz", 0:0.5:30));
+%     plot(df, fdr_db); xlabel("\Deltaf (MHz)"); ylabel("FDR (dB)");
+%
+%   ---------------------------------------------------------------------
+%   METHOD
+%   ---------------------------------------------------------------------
+%   Both integrals are evaluated on one nonuniform node set per
+%   separation: every TX breakpoint and knee, every RX breakpoint and knee
+%   shifted to -df (where |H(f + df)|^2 peaks), and a log-spaced fill
+%   around each center. Every point where either curve's slope changes is
+%   a node, so between nodes each curve, and their product, is linear in
+%   dB. Each segment then integrates exactly as an exponential with
+%   fdr_logtrap_rev1. This resolves sub-kHz breakpoints next to a window
+%   of hundreds of MHz without a uniform grid, and all separations in a
+%   block integrate as one matrix operation. The numerator uses the same
+%   column of nodes as the denominator, so both use the same window.
+%   Accuracy against an adaptive-quadrature oracle: better than 0.001 dB
+%   on every test curve (docs/METHOD.md).
 %   Built-ins considered: conv and xcorr need a uniform grid at the finest
 %   breakpoint spacing; integral is exact but loops over separations;
-%   trapz is linear between nodes and takes one x for all columns.
+%   trapz is linear between nodes and overcounts power across steep mask
+%   steps (up to 0.12 dB on a 52 dB channel-edge step).
 %
-%   Source: Rec. ITU-R SM.337-6 (10/2008), Annex 1, eqs. (2) to (6),
+%   Errors (all fdr337:): see fdr_opts_rev1, fdr_check_curve_rev1,
+%   fdr_make_curve_rev1, plus tooManySeparations, windowTooSmall, and
+%   noCoupling.
+%
+%   Source: Rec. ITU-R SM.337-6 (10/2008), Annex 1, eqs. (1) to (6),
 %   https://www.itu.int/rec/R-REC-SM.337-6-200810-I/en
 %   Ported from nicklasorte/2dot7_agent_retuning (branch fdr-sm337, commit
-%   3f35f3c), itself ported from nicklasorte/Basic_Functions
-%   FDR_ModelII_vector_rev2 (same curve convention and curve model).
-%   Change from the 2dot7_agent_retuning copy: segment integration uses
-%   fdr_logtrap_rev1 instead of the trapezoidal rule. The trapezoidal rule
-%   read FDR up to 0.12 dB low at 75 to 90 MHz on the 7GHz_OOBE_FDR base
-%   station mask (tests/test_fdr_workflow_rev1.m).
+%   3f35f3c), itself from nicklasorte/Basic_Functions
+%   FDR_ModelII_vector_rev2 (same curve convention). Changes since the
+%   port: exponential segment integration (fdr_logtrap_rev1), knee nodes,
+%   per-separation default window, and the fixes from the red team review
+%   of 2026-12-01 (reviews/red-team/2026-12-01-fdr-library.md).
+%
+%   See also fdr_modelii_compat_rev1, fdr_required_offset_rev1,
+%   fdr_mask_from_psd_rev1, setup_fdr337_rev1.
 
 arguments
-    tx_off_mhz (1,:) double {mustBeFinite, mustBeNonempty}
-    tx_att_db (1,:) double {mustBeFinite, mustBeNonempty}
-    rx_off_mhz (1,:) double {mustBeFinite, mustBeNonempty}
-    rx_att_db (1,:) double {mustBeFinite, mustBeNonempty}
+    tx_off_mhz (1,:) {mustBeFinite, mustBeNonempty}
+    tx_att_db (1,:) {mustBeFinite, mustBeNonempty}
+    rx_off_mhz (1,:) {mustBeFinite, mustBeNonempty}
+    rx_att_db (1,:) {mustBeFinite, mustBeNonempty}
     opts (1,1) struct = struct()
 end
-if nargin < 5
-    opts = struct();
-end
-opts = fdr_opts_rev1(opts);
 
+% ===================== 1. Check inputs, build curves =====================
+opts = fdr_opts_rev1(opts);                         % defaults + type checks
 [tx_off_mhz, tx_att_db] = fdr_check_curve_rev1(tx_off_mhz, tx_att_db, "TX");
 [rx_off_mhz, rx_att_db] = fdr_check_curve_rev1(rx_off_mhz, rx_att_db, "RX");
 tx = fdr_make_curve_rev1(tx_off_mhz, tx_att_db, opts.tx_slope_db_dec, "TX");
 rx = fdr_make_curve_rev1(rx_off_mhz, rx_att_db, opts.rx_slope_db_dec, "RX");
+max_off = max([tx_off_mhz, rx_off_mhz]);            % largest breakpoint (MHz)
 
-% Separations
+% ===================== 2. Separations ====================================
 if isempty(opts.delta_f_mhz)
-    df_max = max([tx_off_mhz, rx_off_mhz]) + 1;
+    % Default grid. Count the points before building it, so a tiny step
+    % fails fast instead of allocating hundreds of millions of values.
+    df_max = max_off + 1;
+    n_df = floor(df_max / opts.step_mhz) + 1;
+    check_count(n_df, opts.max_separations);
     delta_f_mhz = (0:opts.step_mhz:df_max).';
 else
-    delta_f_mhz = opts.delta_f_mhz(:);
+    delta_f_mhz = opts.delta_f_mhz(:);              % any shape -> column
+    check_count(numel(delta_f_mhz), opts.max_separations);
 end
-if any(~isfinite(delta_f_mhz))
-    error("fdr337:badSeparation", "delta_f_mhz must be finite.");
-end
-df_abs = abs(delta_f_mhz);
-[df_u, ~, i_u] = unique(df_abs);
+% FDR depends only on |df| (both curves are symmetric). Compute each
+% distinct |df| once and map back with i_u.
+[df_u, ~, i_u] = unique(abs(delta_f_mhz));
 
-% Integration window
+% ===================== 3. Integration window =============================
 if isempty(opts.f_lim_mhz)
-    f_lim = 2 * (max([tx_off_mhz, rx_off_mhz, df_u.']) + 1);
+    % Per separation: wide enough for the TX mask, and for the RX curve
+    % centered at -df. Matches FDR_ModelII_vector_rev2 for a single
+    % separation, and doesn't change when other separations are added.
+    f_lim_u = 2 * (max(max_off, df_u) + 1);
 else
-    f_lim = opts.f_lim_mhz;
+    % One window for every separation. It must contain the TX mask and the
+    % RX curve at the largest separation; a smaller window drops coupled
+    % power and returns FDR tens of dB too high (red team RT-03).
+    need = max(max(tx_off_mhz), df_u(end) + max(rx_off_mhz));
+    if opts.f_lim_mhz < need
+        error("fdr337:windowTooSmall", ...
+            ["f_lim_mhz = %g MHz is smaller than the %g MHz needed to hold the TX " ...
+             "mask and the RX curve at |df| = %g MHz. Widen f_lim_mhz or leave it empty."], ...
+            opts.f_lim_mhz, need, df_u(end));
+    end
+    f_lim_u = repmat(opts.f_lim_mhz, numel(df_u), 1);
 end
+f_lim_max = max(f_lim_u);
 
-% Node templates. Each is log-spaced on both sides of its own center and
-% holds that curve's breakpoints. Column k of the node matrix is the TX
-% template (centered at 0) plus the RX template centered at -df(k), where
-% |H(f + df)|^2 peaks, sorted and clamped to the window. Every column has
-% the same length, so all separations integrate in one call.
-tx_t = fdr_node_template_rev1(tx, f_lim, opts.pts_per_decade);
-rx_t = fdr_node_template_rev1(rx, f_lim, opts.pts_per_decade);
-p_t = 10 .^ (-fdr_curve_level_rev1(tx, tx_t) / 10);          % P(f) on its own template
-num = fdr_logtrap_rev1(tx_t, p_t);               % eq. (2) numerator
+% ===================== 4. Node templates =================================
+% Each template is centered at 0 MHz and spans the widest window. Column k
+% of the node matrix below is the TX template plus the RX template shifted
+% by -df(k), clamped to that separation's window. All columns have the
+% same length, so a whole block integrates in one call.
+tx_t = fdr_node_template_rev1(tx, f_lim_max, opts.pts_per_decade);
+rx_t = fdr_node_template_rev1(rx, f_lim_max, opts.pts_per_decade);
+n_rows = numel(tx_t) + numel(rx_t);
 
-den = zeros(numel(df_u), 1);
-n_rows = numel(tx_t) + numel(rx_t) + 2;
+% ===================== 5. Integrate, block by block ======================
+num = zeros(numel(df_u), 1);                        % int P(f) df
+den = zeros(numel(df_u), 1);                        % int P(f)|H(f+df)|^2 df
 n_per_block = max(1, floor(opts.max_matrix / n_rows));
-for k0 = 1:n_per_block:numel(df_u)              % blocks only bound memory
+for k0 = 1:n_per_block:numel(df_u)                  % blocks only bound memory
     k = k0:min(k0 + n_per_block - 1, numel(df_u));
-    nodes = [repmat([tx_t; -f_lim; f_lim], 1, numel(k)); rx_t - df_u(k).'];
-    nodes = sort(min(max(nodes, -f_lim), f_lim), 1);
+    lim = f_lim_u(k).';                             % 1 x block windows
+    % Nodes: TX template (fixed) and RX template moved to -df, clamped to
+    % [-lim, lim] (clamped nodes repeat at the edges: zero-width segments).
+    nodes = [repmat(tx_t, 1, numel(k)); rx_t - df_u(k).'];
+    nodes = sort(min(max(nodes, -lim), lim), 1);
     p = 10 .^ (-fdr_curve_level_rev1(tx, nodes) / 10);               % P(f)
-    h2 = 10 .^ (-fdr_curve_level_rev1(rx, nodes + df_u(k).') / 10);  % |H(f + df)|^2
-    y = p .* h2;
-    % Each column has its own nodes; segments integrate as exponentials
-    % (linear in dB), which is exact across steep mask steps.
-    den(k) = fdr_logtrap_rev1(nodes, y);
+    h2 = 10 .^ (-fdr_curve_level_rev1(rx, nodes + df_u(k).') / 10);  % |H(f+df)|^2
+    num(k) = fdr_logtrap_rev1(nodes, p);            % eq. (2) numerator
+    den(k) = fdr_logtrap_rev1(nodes, p .* h2);      % eq. (2) denominator
 end
 if any(den <= 0)
+    % Coupled power underflowed (FDR above about 3000 dB) or the curves
+    % don't overlap inside the window.
     error("fdr337:noCoupling", ...
-        "Zero coupled power at some separation; widen f_lim_mhz.");
+        "Zero coupled power at some separation (FDR above about 3000 dB); check the curves and window.");
 end
 fdr_u = 10 * log10(num ./ den);
-fdr_db = fdr_u(i_u);
+fdr_db = fdr_u(i_u);                                % back to input order
 fdr_db = fdr_db(:);
 
-% On-tune rejection (eq. 4) and the eq. (6) approximation, K = 10
-nodes0 = sort([tx_t; rx_t]);
-otr_db = 10 * log10(num / fdr_logtrap_rev1(nodes0, ...
-    10 .^ (-(fdr_curve_level_rev1(tx, nodes0) + fdr_curve_level_rev1(rx, nodes0)) / 10)));
+% ===================== 6. OTR and eq. (6) ================================
+% On-tune rejection (eq. 4): FDR at df = 0 on the df = 0 window.
+lim0 = 2 * (max_off + 1);
+if ~isempty(opts.f_lim_mhz)
+    lim0 = opts.f_lim_mhz;
+end
+nodes0 = sort(min(max([tx_t; rx_t], -lim0), lim0));
+p0 = 10 .^ (-fdr_curve_level_rev1(tx, nodes0) / 10);
+h0 = 10 .^ (-fdr_curve_level_rev1(rx, nodes0) / 10);
+otr_db = 10 * log10(fdr_logtrap_rev1(nodes0, p0) / fdr_logtrap_rev1(nodes0, p0 .* h0));
+
+% Eq. (6) approximation with K = 10, from the 3 dB bandwidths. NaN (not
+% 0) when a bandwidth is undefined (red team finding, numerics F7).
 info.b_t_mhz = fdr_curve_bandwidth_rev1(tx, 3);
 info.b_r_mhz = fdr_curve_bandwidth_rev1(rx, 3);
 info.otr_approx_db = max(0, 10 * log10(info.b_t_mhz / info.b_r_mhz));
+if isnan(info.b_t_mhz) || isnan(info.b_r_mhz)
+    info.otr_approx_db = NaN;
+end
 info.n_nodes = n_rows;
-info.f_lim_mhz = f_lim;
+info.f_lim_mhz = f_lim_u(i_u);
+info.f_lim_mhz = info.f_lim_mhz(:);
+end
+
+function check_count(n, n_max)
+% Error before allocating when a call asks for too many separations.
+if n > n_max
+    error("fdr337:tooManySeparations", ...
+        "%d separations requested; the limit is %d (opts.max_separations). Use a coarser step.", ...
+        n, n_max);
+end
 end

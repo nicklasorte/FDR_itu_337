@@ -52,9 +52,9 @@ end
 
 function test_opts_errors(tc)
 tc.verifyError(@() fdr_opts_rev1(struct("stepmhz", 1)), "fdr337:unknownOption");
-tc.verifyError(@() fdr_opts_rev1(struct("step_mhz", 0)), "fdr337:badStep");
-tc.verifyError(@() fdr_opts_rev1(struct("pts_per_decade", 2)), "fdr337:badDensity");
-tc.verifyError(@() fdr_opts_rev1(struct("f_lim_mhz", -1)), "fdr337:badLimit");
+tc.verifyError(@() fdr_opts_rev1(struct("step_mhz", 0)), "fdr337:badOption");
+tc.verifyError(@() fdr_opts_rev1(struct("pts_per_decade", 2)), "fdr337:badOption");
+tc.verifyError(@() fdr_opts_rev1(struct("f_lim_mhz", -1)), "fdr337:badOption");
 end
 
 % ---------------- fdr_check_curve_rev1 ----------------
@@ -125,7 +125,8 @@ tc.verifyEqual(fdr_curve_bandwidth_rev1(c, 20), 4.4, "RelTol", 1e-3);    % 2 x 2
 end
 
 function test_bandwidth_never_reached(tc)
-c = fdr_make_curve_rev1([10 1 0], [5 0 0], 0, "TX");    % flat at 5 dB beyond 10
+c = tc.verifyWarning(@() fdr_make_curve_rev1([10 1 0], [5 0 0], 0, "TX"), ...
+    "fdr337:flatOuterSlope");                          % flat at 5 dB beyond 10
 tc.verifyTrue(isnan(fdr_curve_bandwidth_rev1(c, 30)));
 end
 
@@ -254,7 +255,7 @@ end
 function test_vec_errors(tc)
 td = tc.TestData;
 tc.verifyError(@() fdr_sm337_vec_rev1(td.tx_a_off, td.tx_a_att, td.rx_off, td.rx_att, ...
-    struct("delta_f_mhz", [0 NaN])), "fdr337:badSeparation");
+    struct("delta_f_mhz", [0 NaN])), "fdr337:badOption");
 tc.verifyError(@() fdr_sm337_vec_rev1([1 2 0], [3 0 0], td.rx_off, td.rx_att), ...
     "fdr337:offsetsNotDescending");
 end

@@ -61,6 +61,8 @@ att = fliplr(att);
 end
 
 function test_acir_3gpp_equal_bandwidths(tc)
+% The 300 dB plateaus use a 0 dB/decade outer slope on purpose.
+tc.applyFixture(matlab.unittest.fixtures.SuppressedWarningsFixture("fdr337:flatOuterSlope"));
 % Two 10 MHz channels at 10 MHz spacing. TX: 0 dB in channel, ACLR dB
 % across the adjacent channel (5-15 MHz), 300 dB beyond. RX: 0 dB in
 % channel, ACS dB from 5 to 25 MHz, 300 dB beyond.

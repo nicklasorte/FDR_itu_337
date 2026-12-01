@@ -1,0 +1,244 @@
+function tests = test_fdr_redteam_rev1
+%TEST_FDR_REDTEAM_REV1 Regression tests for the red team review of 2026-12-01.
+%   One or more tests per confirmed finding in
+%   reviews/red-team/2026-12-01-fdr-library.md. Each test failed on commit
+%   ef22cfa (before the fixes) and passes after them. Expected values are
+%   worked out by hand or with the adaptive-quadrature oracle
+%   (fdr_sm337_reference_rev1); the derivation is in the comments.
+%   Run from the repository root:  runtests("tests")
+tests = functiontests(localfunctions);
+end
+
+function setupOnce(tc)
+root = fileparts(fileparts(mfilename("fullpath")));
+tc.TestData.paths = path;
+addpath(fullfile(root, "src"));
+addpath(fullfile(root, "tests"));
+addpath(fullfile(root, "tests", "legacy"));
+tc.TestData.rx_off = [24 16 3 1 0.5 0];            % synthetic receiver
+tc.TestData.rx_att = [90 60 40 20 3 0];
+end
+
+function teardownOnce(tc)
+path(tc.TestData.paths);
+end
+
+% ------- RT-01: attenuated innermost breakpoint (knee not a node) -------
+function test_rt01_single_breakpoint_closed_form(tc)
+% TX: 26 dB at 0.5 MHz, 20 dB/decade outer slope, no other breakpoint.
+% The inner extension reaches 0 dB at the knee f0 = 0.5*10^(-26/20) MHz;
+% beyond it P(f) = (f/f0)^-2. On |f| <= L:
+%   int P = 2*(f0 + int_f0^L f0^2/f^2 df) = 2*(2*f0 - f0^2/L)
+% Before the fix the numerator was 21% low (FDR about 1 dB low).
+f0 = 0.5 * 10^(-26/20);
+o = struct("delta_f_mhz", 0, "tx_slope_db_dec", 20, "f_lim_mhz", 50);
+td = tc.TestData;
+[~, ~, otr] = fdr_sm337_vec_rev1([0.5 0], [26 0], td.rx_off, td.rx_att, o);
+r = fdr_sm337_reference_rev1([0.5 0], [26 0], td.rx_off, td.rx_att, 0, 50, 20, []);
+tc.verifyEqual(otr, r, "AbsTol", 1e-3);
+% Check the closed form itself with integral(), so the oracle comparison
+% above rests on a verified expression for the TX power.
+num_exact = 2 * (2*f0 - f0^2/50);
+p = @(f) 10 .^ (-max(0, 26 + 20*log10(abs(f)/0.5)) / 10);
+tc.verifyEqual(2 * integral(p, 0, 50, "Waypoints", [f0 0.5], "RelTol", 1e-12), ...
+    num_exact, "RelTol", 1e-8);                     % checks the derivation
+end
+
+function test_rt01_two_breakpoints_against_oracle(tc)
+% Innermost breakpoint at 30 dB with a 20 dB/decade inner slope: the knee
+% is at 10*10^(-30/20) = 0.316 MHz, below the old fill start of 1 MHz.
+td = tc.TestData;
+d = [0 0.5 2 5 10 20 40];
+for tx = {{[100 10 0], [50 30 0]}, {[10 1 0], [30 20 0]}, {[100 10 0], [60 40 0]}}
+    [f, ~, ~, info] = fdr_sm337_vec_rev1(tx{1}{1}, tx{1}{2}, td.rx_off, td.rx_att, ...
+        struct("delta_f_mhz", d));
+    r = fdr_sm337_reference_rev1(tx{1}{1}, tx{1}{2}, td.rx_off, td.rx_att, d, info.f_lim_mhz);
+    tc.verifyEqual(f, r(:), "AbsTol", 1e-3);
+end
+end
+
+function test_rt01_rx_role_and_fdr_nonnegative(tc)
+% Same curve class as the receiver (OTR was 1 dB too high, the
+% non-conservative direction), and FDR >= 0 everywhere.
+[f, ~, otr, info] = fdr_sm337_vec_rev1([22 6.85 2.2 0.45 0.34 0], [60 40 20 3 0 0], ...
+    [0.5 0], [26 0], struct("delta_f_mhz", 0:0.5:10, "rx_slope_db_dec", 20));
+r = fdr_sm337_reference_rev1([22 6.85 2.2 0.45 0.34 0], [60 40 20 3 0 0], ...
+    [0.5 0], [26 0], 0, info.f_lim_mhz(1), [], 20);
+tc.verifyEqual(otr, r, "AbsTol", 1e-3);
+tc.verifyGreaterThanOrEqual(f, -1e-9);
+end
+
+function test_rt01_knee_is_a_node(tc)
+c = fdr_make_curve_rev1([100 10 0], [50 30 0], [], "TX");
+tc.verifyEqual(c.knee, 10 * 10^(-30/20), "RelTol", 1e-12);
+t = fdr_node_template_rev1(c, 200, 50);
+tc.verifyTrue(any(abs(t - c.knee) < 1e-12) && any(abs(t + c.knee) < 1e-12));
+tc.verifyLessThan(min(t(t > 0)), c.knee);          % fill starts inside the knee
+end
+
+% ------- RT-02: flat or rising inner slope -------
+function test_rt02_flat_inner_slope_errors(tc)
+td = tc.TestData;
+tc.verifyError(@() fdr_sm337_vec_rev1([20 5 0], [45 45 0], td.rx_off, td.rx_att, ...
+    struct("tx_slope_db_dec", -60)), "fdr337:noPassband");
+tc.verifyError(@() fdr_modelii_compat_rev1(NaN, 10, [10 5 0], td.rx_off, [30 30 0], ...
+    td.rx_att, -60, -60, 1), "fdr337:noPassband");
+end
+
+function test_rt02_rising_inner_slope_errors(tc)
+% Nonmonotone mask (numerics F5): attenuation rises toward the center.
+tc.applyFixture(matlab.unittest.fixtures.SuppressedWarningsFixture( ...
+    ["fdr337:nonMonotonicLevel", "fdr337:flatOuterSlope"]));
+tc.verifyError(@() fdr_make_curve_rev1([10 5 0], [3 20 0], [], "TX"), "fdr337:noPassband");
+end
+
+function test_rt02_level_at_zero_is_zero(tc)
+c = fdr_make_curve_rev1([10 1 0], [40 0 0], [], "TX");
+tc.verifyEqual(fdr_curve_level_rev1(c, [0 1e-12 0.5 1]), [0 0 0 0]);
+end
+
+% ------- RT-03: window smaller than the curves -------
+function test_rt03_small_window_errors(tc)
+td = tc.TestData;
+tx_off = [22 6.85 2.2 0.45 0.34 0]; tx_att = [60 40 20 3 0 0];
+% |df| = 150 MHz needs at least 150 + 24 = 174 MHz.
+tc.verifyError(@() fdr_sm337_vec_rev1(tx_off, tx_att, td.rx_off, td.rx_att, ...
+    struct("delta_f_mhz", [0 150], "f_lim_mhz", 100)), "fdr337:windowTooSmall");
+tc.verifyError(@() fdr_sm337_vec_rev1(tx_off, tx_att, td.rx_off, td.rx_att, ...
+    struct("delta_f_mhz", 40, "f_lim_mhz", 3)), "fdr337:windowTooSmall");
+f = fdr_sm337_vec_rev1(tx_off, tx_att, td.rx_off, td.rx_att, ...
+    struct("delta_f_mhz", [0 150], "f_lim_mhz", 174));    % exactly enough
+tc.verifySize(f, [2 1]);
+end
+
+% ------- RT-04: required offset on a grid that doesn't start at 0 -------
+function test_rt04_required_offset_first_point(tc)
+d = (5:30).';
+tc.verifyEqual(fdr_required_offset_rev1(d, 2*d, [5 10 11 60 61]), [5 5 5.5 30 Inf]);
+tc.verifyEqual(fdr_required_offset_rev1((5:10).', [30 35 40 45 50 55].', [20 30 40 -Inf]), ...
+    [5 5 7 5]);
+end
+
+% ------- RT-05: compat with positive slopes -------
+function test_rt05_compat_positive_slope_warns(tc)
+td = tc.TestData;
+tx_off = [22 6.85 2.2 0.45 0.34 0]; tx_att = [60 40 20 3 0 0];
+f_pos = tc.verifyWarning(@() fdr_modelii_compat_rev1(NaN, 7, tx_off, td.rx_off, ...
+    tx_att, td.rx_att, 60, 60, 1), "fdr337:positiveSlope");
+f_neg = fdr_modelii_compat_rev1(NaN, 7, tx_off, td.rx_off, tx_att, td.rx_att, -60, -60, 1);
+tc.verifyEqual(f_pos, f_neg);                       % |slope| used either way
+end
+
+% ------- RT-06: char, complex, logical, and integer inputs -------
+function test_rt06_option_types(tc)
+td = tc.TestData;
+call = @(o) fdr_sm337_vec_rev1([10 1 0], [40 0 0], td.rx_off, td.rx_att, o);
+bad = {struct("delta_f_mhz", '5'), struct("delta_f_mhz", 3+4i), ...
+    struct("delta_f_mhz", true), struct("tx_slope_db_dec", '6'), ...
+    struct("step_mhz", 1+1i), struct("step_mhz", Inf), struct("f_lim_mhz", Inf), ...
+    struct("f_lim_mhz", '9'), struct("pts_per_decade", Inf), ...
+    struct("max_matrix", NaN), struct("max_matrix", -1), struct("step_mhz", [1 2])};
+for i = 1:numel(bad)
+    tc.verifyError(@() call(bad{i}), "fdr337:badOption", sprintf("case %d", i));
+end
+f_int = call(struct("delta_f_mhz", int32([0 1 2])));      % integers are fine
+f_dbl = call(struct("delta_f_mhz", [0 1 2]));
+tc.verifyEqual(f_int, f_dbl);
+end
+
+function test_rt06_curve_and_requirement_types(tc)
+td = tc.TestData;
+tc.verifyError(@() fdr_sm337_vec_rev1('<2', '(0', td.rx_off, td.rx_att), "fdr337:badCurve");
+tc.verifyError(@() fdr_sm337_vec_rev1([10 1 0], [40 0 0]*(1+1i), td.rx_off, td.rx_att), ...
+    "fdr337:badCurve");
+tc.verifyError(@() fdr_required_offset_rev1((0:5).', (0:5).'*10, '4'), "fdr337:badRequirement");
+end
+
+% ------- RT-07: too many separations -------
+function test_rt07_size_guard(tc)
+td = tc.TestData;
+t0 = tic;
+tc.verifyError(@() fdr_sm337_vec_rev1([10 1 0], [40 0 0], td.rx_off, td.rx_att, ...
+    struct("step_mhz", 1e-7)), "fdr337:tooManySeparations");
+tc.verifyLessThan(toc(t0), 2);                      % fails fast, no allocation
+tc.verifyError(@() fdr_sm337_vec_rev1([10 1 0], [40 0 0], td.rx_off, td.rx_att, ...
+    struct("delta_f_mhz", 0:10, "max_separations", 5)), "fdr337:tooManySeparations");
+end
+
+% ------- RT-08: docs and messages -------
+function test_rt08_too_short_curve(tc)
+tc.verifyError(@() fdr_check_curve_rev1(0, 0, "TX"), "fdr337:tooShort");
+end
+
+function test_rt08_psd_rounding_tolerance(tc)
+off = [0 1 2 10 20];
+lev = [70.8 70.8000001 70.8 40 20];
+tc.verifyError(@() fdr_mask_from_psd_rev1(off, lev), "fdr337:peakNotOnTune");
+[o, a] = fdr_mask_from_psd_rev1(off, lev, 1e-3);
+tc.verifyEqual(o, [20 10 2 1 0]);
+tc.verifyEqual(a, [50.8 30.8 0 0 0], "AbsTol", 1e-9);
+end
+
+function test_rt08_matrix_separations_are_column_major(tc)
+td = tc.TestData;
+f = fdr_sm337_vec_rev1([10 1 0], [40 0 0], td.rx_off, td.rx_att, ...
+    struct("delta_f_mhz", [0 1; 2 3]));
+g = fdr_sm337_vec_rev1([10 1 0], [40 0 0], td.rx_off, td.rx_att, ...
+    struct("delta_f_mhz", [0 2 1 3]));
+tc.verifyEqual(f, g);
+end
+
+function test_rt08_flat_outer_slope_warns(tc)
+td = tc.TestData;
+tc.verifyWarning(@() fdr_sm337_vec_rev1([10 5 0], [0 0 0], td.rx_off, td.rx_att, ...
+    struct("delta_f_mhz", 0)), "fdr337:flatOuterSlope");
+end
+
+% ------- Numerics F4: default window per separation -------
+function test_f4_result_independent_of_other_separations(tc)
+% FDR at 5 MHz used to change by 0.58 dB when 500 MHz was in the same call.
+o1 = struct("delta_f_mhz", 5, "tx_slope_db_dec", 10, "rx_slope_db_dec", 60);
+o2 = o1; o2.delta_f_mhz = [5 500];
+f1 = fdr_sm337_vec_rev1([5 1 0], [20 0 0], [1 0.2 0], [40 0 0], o1);
+f2 = fdr_sm337_vec_rev1([5 1 0], [20 0 0], [1 0.2 0], [40 0 0], o2);
+tc.verifyEqual(f2(1), f1, "AbsTol", 1e-6);
+end
+
+function test_f4_default_window_value_closed_form(tc)
+% Kills window-factor mutants (numerics M6): with shallow slopes the
+% result depends on the window, so check it against the closed form at the
+% documented default L = 2*(largest offset + 1). TX flat to f0 = 2 MHz then
+% 20 dB/decade (a = 2); RX flat to g0 = 0.5 MHz then 40 dB/decade (c = 4).
+f0 = 2; g0 = 0.5; a = 2; c = 4; m = a + c;
+L = 2 * (10*f0 + 1);                                % largest offset 20 MHz
+num = 2 * (f0 + f0^a * (f0^(1-a) - L^(1-a)) / (a - 1));
+mid = g0^c * (g0^(1-c) - f0^(1-c)) / (c - 1);
+last = f0^a * g0^c * (f0^(1-m) - L^(1-m)) / (m - 1);
+otr_exact = 10 * log10(num / (2 * (g0 + mid + last)));
+[f, ~, otr] = fdr_sm337_vec_rev1([10*f0 f0 0], [20 0 0], [10*g0 g0 0], [40 0 0], ...
+    struct("delta_f_mhz", 0));
+tc.verifyEqual(f, otr_exact, "AbsTol", 1e-4);
+tc.verifyEqual(otr, otr_exact, "AbsTol", 1e-4);
+end
+
+function test_f4_compat_window_closed_form(tc)
+% Kills numerics M13: the compat window is 2*end, end = largest offset + 1.
+f0 = 2; g0 = 0.5; a = 2; c = 4; m = a + c;
+L = 2 * (10*f0 + 1);
+num = 2 * (f0 + f0^a * (f0^(1-a) - L^(1-a)) / (a - 1));
+mid = g0^c * (g0^(1-c) - f0^(1-c)) / (c - 1);
+last = f0^a * g0^c * (f0^(1-m) - L^(1-m)) / (m - 1);
+otr_exact = 10 * log10(num / (2 * (g0 + mid + last)));
+[f, ~, ~, ~, d] = fdr_modelii_compat_rev1(NaN, 0, [10*f0 f0 0], [10*g0 g0 0], ...
+    [20 0 0], [40 0 0], [], [], 1);
+tc.verifyEqual(f(d == 0), otr_exact, "AbsTol", 1e-4);
+end
+
+% ------- Numerics F7: eq. (6) approximation with an undefined bandwidth -------
+function test_f7_otr_approx_nan(tc)
+td = tc.TestData;
+[~, ~, ~, info] = fdr_sm337_vec_rev1([10 1 0], [2 0 0], td.rx_off, td.rx_att, ...
+    struct("delta_f_mhz", 0, "tx_slope_db_dec", 0.5));
+tc.verifyTrue(isnan(info.b_t_mhz));
+tc.verifyTrue(isnan(info.otr_approx_db));
+end
