@@ -18,7 +18,10 @@ repository: public and cleared material only.
 5. If the TX spectrum is an absolute EIRP or PSD table, convert it with
    `fdr_mask_from_psd_rev1` first.
 6. To update an old script that calls `FDR_ModelII_vector_rev2`, replace the
-   name with `fdr_modelii_compat_rev1`. Same inputs and outputs.
+   name with `fdr_modelii_compat_rev1`. Same inputs and outputs, except the
+   documented differences in README ("Replacing FDR_ModelII_vector_rev2"):
+   positive or falling outer slopes, ripple and no-passband masks, warning
+   identifiers, and the size guard. Check old results that hit any of them.
 
 ### Getting the inputs right
 
