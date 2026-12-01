@@ -15,11 +15,15 @@ function a = fdr_curve_level_rev1(c, f)
 %                            breakpoint
 %     off(1) <= |f| <= end   linear in dB against x between breakpoints
 %     |f| > off(end)         outer slope beyond the outermost breakpoint
-%   Attenuation is never negative (no gain), so the result is clamped at 0.
+%   Attenuation is never negative (no gain).
 %
-%   Built-ins considered: interp1 with "linear" handles the middle region;
-%   its "extrap" option would extend the outer segments with their own
-%   slopes, not with the given outer slope, so the two ends are written out.
+%   Method: one lookup in the interpolant c.F that fdr_make_curve_rev1
+%   builds (knee, breakpoints, and a far point on the outer slope, linear
+%   in log10 offset). f = 0 is mapped to realmin, which falls below the
+%   knee and returns 0 dB, so no -Inf or NaN can occur.
+%   Built-ins considered: interp1 with "extrap" would extend the outer
+%   segments with their own slopes, not the given outer slope; the far
+%   point in c.F carries the outer slope instead.
 %
 %   See also fdr_make_curve_rev1.
 
@@ -27,23 +31,5 @@ arguments
     c (1,1) struct
     f double {mustBeFinite}
 end
-x = log10(abs(f));                  % -Inf at f = 0; handled below
-a = zeros(size(f));                 % default 0 dB covers f = 0 and the passband
-
-lo = abs(f) > 0 & x < c.logf(1);    % inside the innermost breakpoint
-hi = x > c.logf(end);               % beyond the outermost breakpoint
-mid = ~lo & ~hi & abs(f) > 0;       % between breakpoints (inclusive)
-
-if numel(c.off) >= 2
-    a(mid) = interp1(c.logf, c.att, x(mid), "linear");
-else
-    a(mid) = c.att(1);              % single breakpoint: only |f| = off(1)
-end
-% Inner extension. For |f| below the knee this goes negative and the clamp
-% below sets it to 0 dB. It is never evaluated at f = 0, where 0 * -Inf
-% would be NaN (the cause of red team finding RT-02).
-a(lo) = c.att(1) + c.slope_in * (x(lo) - c.logf(1));
-a(hi) = c.att(end) + c.slope * (x(hi) - c.logf(end));
-
-a(a < 0) = 0;                       % no gain
+a = c.F(log10(max(abs(f), realmin)));
 end

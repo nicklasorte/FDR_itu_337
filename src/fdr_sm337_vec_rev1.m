@@ -94,6 +94,10 @@ function [fdr_db, delta_f_mhz, otr_db, info] = fdr_sm337_vec_rev1(tx_off_mhz, tx
 %   of hundreds of MHz without a uniform grid, and all separations in a
 %   block integrate as one matrix operation. The numerator uses the same
 %   column of nodes as the denominator, so both use the same window.
+%   Speed: the TX level at the TX nodes and the RX level at the RX nodes
+%   are computed once; per separation only the cross terms are evaluated,
+%   each curve is one griddedInterpolant lookup (fdr_make_curve_rev1), and
+%   both integrals are taken from dB values directly (no logarithms).
 %   Accuracy against an adaptive-quadrature oracle: better than 0.001 dB
 %   on every test curve (docs/METHOD.md).
 %   Built-ins considered: conv and xcorr need a uniform grid at the finest
@@ -177,7 +181,15 @@ f_lim_max = max(f_lim_u);
 % same length, so a whole block integrates in one call.
 tx_t = fdr_node_template_rev1(tx, f_lim_max, opts.pts_per_decade);
 rx_t = fdr_node_template_rev1(rx, f_lim_max, opts.pts_per_decade);
-n_rows = numel(tx_t) + numel(rx_t);
+n_tx = numel(tx_t);
+n_rows = n_tx + numel(rx_t);
+
+% Levels that don't depend on the separation, computed once: the TX level
+% at its own template, and the RX level at its own template (the RX
+% template shifted by -df sits where |H(f + df)|^2 is the RX level at the
+% unshifted template). Only the cross terms change per separation.
+a_tx_on_tx = level(tx, tx_t);                       % n_tx x 1, dB
+a_rx_on_rx = level(rx, rx_t);                       % n_rx x 1, dB
 
 % ===================== 5. Integrate, block by block ======================
 num = zeros(numel(df_u), 1);                        % int P(f) df
@@ -185,15 +197,41 @@ den = zeros(numel(df_u), 1);                        % int P(f)|H(f+df)|^2 df
 n_per_block = max(1, floor(opts.max_matrix / n_rows));
 for k0 = 1:n_per_block:numel(df_u)                  % blocks only bound memory
     k = k0:min(k0 + n_per_block - 1, numel(df_u));
-    lim = f_lim_u(k).';                             % 1 x block windows
-    % Nodes: TX template (fixed) and RX template moved to -df, clamped to
-    % [-lim, lim] (clamped nodes repeat at the edges: zero-width segments).
-    nodes = [repmat(tx_t, 1, numel(k)); rx_t - df_u(k).'];
-    nodes = sort(min(max(nodes, -lim), lim), 1);
-    p = 10 .^ (-fdr_curve_level_rev1(tx, nodes) / 10);               % P(f)
-    h2 = 10 .^ (-fdr_curve_level_rev1(rx, nodes + df_u(k).') / 10);  % |H(f+df)|^2
-    num(k) = fdr_logtrap_rev1(nodes, p);            % eq. (2) numerator
-    den(k) = fdr_logtrap_rev1(nodes, p .* h2);      % eq. (2) denominator
+    nk = numel(k);
+    df = df_u(k).';                                 % 1 x nk separations
+    lim = f_lim_u(k).';                             % 1 x nk windows
+
+    % Unsorted nodes: TX template rows on top, shifted RX template below.
+    nodes = [repmat(tx_t, 1, nk); rx_t - df];
+    % TX attenuation at every node (dB): known on the TX rows, evaluated on
+    % the RX rows. RX attenuation |H(f+df)|^2 in dB: evaluated on the TX
+    % rows at f + df, known on the RX rows.
+    a_tx = [repmat(a_tx_on_tx, 1, nk); level(tx, rx_t - df)];
+    a_rx = [level(rx, tx_t + df); repmat(a_rx_on_rx, 1, nk)];
+
+    % Clamp to the window. A clamped node moves to the window edge, so its
+    % levels become the levels at that edge. (Several nodes can collapse
+    % onto an edge; the segments between them have zero width.)
+    lo = nodes < -lim;
+    hi = nodes > lim;
+    if any(lo(:)) || any(hi(:))
+        nodes = min(max(nodes, -lim), lim);
+        out = lo | hi;
+        a_tx = a_tx + out .* (level(tx, lim) - a_tx);          % TX is symmetric
+        a_rx = a_rx + lo .* (level(rx, -lim + df) - a_rx) ...
+                    + hi .* (level(rx,  lim + df) - a_rx);
+    end
+
+    % Sort each column and carry the levels along.
+    [nodes, order] = sort(nodes, 1);
+    idx = order + (0:nk-1) * n_rows;                % linear indices per column
+    a_tx = a_tx(idx);
+    a_rx = a_rx(idx);
+
+    % Both integrals from dB directly: P is 10^(-a_tx/10) and the product
+    % P |H|^2 is 10^(-(a_tx + a_rx)/10).
+    num(k) = logtrap_db(nodes, a_tx);               % eq. (2) numerator
+    den(k) = logtrap_db(nodes, a_tx + a_rx);        % eq. (2) denominator
 end
 if any(den <= 0)
     % Coupled power underflowed (FDR above about 3000 dB) or the curves
@@ -212,9 +250,8 @@ if ~isempty(opts.f_lim_mhz)
     lim0 = opts.f_lim_mhz;
 end
 nodes0 = sort(min(max([tx_t; rx_t], -lim0), lim0));
-p0 = 10 .^ (-fdr_curve_level_rev1(tx, nodes0) / 10);
-h0 = 10 .^ (-fdr_curve_level_rev1(rx, nodes0) / 10);
-otr_db = 10 * log10(fdr_logtrap_rev1(nodes0, p0) / fdr_logtrap_rev1(nodes0, p0 .* h0));
+a_tx0 = level(tx, nodes0);
+otr_db = 10 * log10(logtrap_db(nodes0, a_tx0) / logtrap_db(nodes0, a_tx0 + level(rx, nodes0)));
 
 % Eq. (6) approximation with K = 10, from the 3 dB bandwidths. NaN (not
 % 0) when a bandwidth is undefined (red team finding, numerics F7).
@@ -236,4 +273,31 @@ if n > n_max
         "%d separations requested; the limit is %d (opts.max_separations). Use a coarser step.", ...
         n, n_max);
 end
+end
+
+function a = level(c, f)
+% Attenuation (dB) of curve c at offsets f: the body of
+% fdr_curve_level_rev1 without its argument validation, for the hot loop.
+a = c.F(log10(max(abs(f), realmin)));
+end
+
+function q = logtrap_db(x, a_db)
+% Column-wise integral of y = 10^(-a_db/10) over nodes x (same size,
+% columns sorted), exact when a_db is linear in x between nodes (the
+% same rule as fdr_logtrap_rev1, written in dB so no logarithm is needed):
+%   int y = h * (y2 - y1) / ln(y2/y1),  ln(y2/y1) = -c * (a2 - a1),
+%   c = ln(10)/10.
+% Segments with |c * (a2 - a1)| <= 1e-5 use the trapezoidal rule, whose
+% relative error there is below 1e-11; an underflowed y (above about
+% 3000 dB) contributes its exact exponential tail or 0.
+c = log(10) / 10;
+y = exp(-c * a_db);
+h = diff(x, 1, 1);
+e = -c * diff(a_db, 1, 1);                          % ln(y2/y1)
+y1 = y(1:end-1, :);
+y2 = y(2:end, :);
+seg = h .* (y1 + y2) / 2;                           % trapezoid (fallback)
+use = abs(e) > 1e-5;
+seg(use) = h(use) .* (y2(use) - y1(use)) ./ e(use);
+q = sum(seg, 1).';
 end

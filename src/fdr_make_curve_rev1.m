@@ -27,6 +27,12 @@ function c = fdr_make_curve_rev1(off, att, slope_db_dec, tag)
 %     c.knee      offset (MHz) where that inner extension reaches 0 dB. The
 %                 curve is flat at 0 dB inside it. Equals c.off(1) when the
 %                 innermost breakpoint is already at 0 dB.
+%     c.F         griddedInterpolant of attenuation (dB) against
+%                 log10(offset). It holds the whole curve model: the knee
+%                 (0 dB), the breakpoints, and a point 30 decades past the
+%                 outermost breakpoint on the outer slope, with nearest-value
+%                 extrapolation (0 dB inside the knee). One lookup evaluates
+%                 any offset, which is what makes fdr_curve_level_rev1 fast.
 %
 %   Curve model (what fdr_curve_level_rev1 evaluates):
 %
@@ -118,4 +124,22 @@ else
          "its 0 dB on-tune point. Add a breakpoint inside %g MHz where the " + ...
          "attenuation is 0 dB or a few dB.", tag, c.off(1), c.att(1), c.off(1));
 end
+
+% ---- One interpolant for the whole curve, in log10(offset):
+% ----   knee (0 dB) -> breakpoints -> 30 decades out on the outer slope.
+% ---- Linear interpolation between these points is exactly the curve model
+% ---- above (inner extension, breakpoints, outer slope). Below the knee the
+% ---- nearest value is 0 dB (passband); 30 decades past the last breakpoint
+% ---- covers any physical offset. Built-ins considered: interp1 re-checks
+% ---- its inputs on every call; griddedInterpolant is built once and reused.
+x = c.logf;
+a = c.att;
+if c.att(1) > 0
+    x = [log10(c.knee), x];             % knee: where the level reaches 0 dB
+    a = [0, a];
+end
+far_decades = 30;
+x = [x, c.logf(end) + far_decades];
+a = [a, c.att(end) + c.slope * far_decades];
+c.F = griddedInterpolant(x, a, "linear", "nearest");
 end
