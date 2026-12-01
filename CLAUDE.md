@@ -30,6 +30,14 @@ repository: public and cleared material only.
   bandwidths), halve each bandwidth to get the one-sided offset.
 - Masks with a single nonzero breakpoint need an outer slope:
   `opts.tx_slope_db_dec` or `opts.rx_slope_db_dec`.
+- If the innermost breakpoint is attenuated (for example "0 dBc in channel,
+  45 dB from 5 MHz out" written as `[20 5 0]`/`[45 45 0]`), the curve has no
+  path to 0 dB and the call errors `fdr337:noPassband`. Add the channel edge
+  as a 0 dB (or 3 dB) breakpoint: `[20 5.001 5 0]`/`[45 45 0 0]`.
+- Leave `opts.f_lim_mhz` empty unless you have a reason; the default is per
+  separation. A given window that's too small errors `fdr337:windowTooSmall`.
+- Treat warnings as problems to fix: `fdr337:flatOuterSlope` means FDR depends
+  on the window; `fdr337:nonMonotonicLevel` usually means points out of order.
 - FDR is a positive loss in dB. Subtract it from the co-channel interference.
 - When outer slopes are shallow, widen `opts.f_lim_mhz` and confirm FDR
   doesn't change.
@@ -56,7 +64,8 @@ repository: public and cleared material only.
 | Path | Contents |
 | --- | --- |
 | `src/` | Library functions |
-| `tests/` | `test_fdr_rev1.m` (equation checks), `test_fdr_api_rev1.m` (interface), `test_fdr_workflow_rev1.m` (PSD masks, legacy compatibility, 7 GHz OOBE example), `fdr_sm337_reference_rev1.m` (quadrature oracle), `fixture_7ghz_oobe_mask_rev1.m` |
+| `tests/` | `test_fdr_rev1.m` (equation checks), `test_fdr_api_rev1.m` (interface), `test_fdr_workflow_rev1.m` (PSD masks, legacy compatibility, 7 GHz OOBE example), `test_fdr_published_rev1.m` (3GPP and NTIA published methods), `test_fdr_redteam_rev1.m` (one test per red team finding), `fdr_sm337_reference_rev1.m` (quadrature oracle), `fixture_7ghz_oobe_mask_rev1.m` |
+| `reviews/red-team/` | Red team reviews and their findings |
 | `tests/legacy/` | `FDR_ModelII_vector_rev2.m`, test-only oracle. Don't call it from `src/`. |
 | `examples/` | Runnable examples |
 | `docs/METHOD.md` | Equations, curve model, integration method, accuracy checks |

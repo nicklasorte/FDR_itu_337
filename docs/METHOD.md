@@ -7,6 +7,7 @@ SM.337-6, Annex 1, and how the tests show that the results are right.
 
 | SM.337-6 Annex 1 | What the code does |
 | --- | --- |
+| Eq. (1) | Not computed; FDR is the term you subtract: I = Pt + Gt + Gr − Lb(d) − FDR(Δf) |
 | Eq. (2) | `fdr_db`: FDR at each separation, by numerical integration |
 | Eq. (3) | FDR = OTR + OFR. OFR is `fdr_db - otr_db`. |
 | Eq. (4) | `otr_db`: FDR at Δf = 0 |
@@ -25,10 +26,20 @@ Each curve is a set of breakpoints (offset in MHz, attenuation in dB):
 2. Beyond the outermost breakpoint, it grows at the outer slope in dB per
    decade (given, or the slope of the last two breakpoints).
 3. Inside the innermost nonzero breakpoint, it continues at the slope of the
-   two innermost breakpoints. When the innermost breakpoint is at 0 dB, the
-   curve is flat at 0 dB in the passband.
-4. Attenuation is clamped at 0 dB. A curve never has gain.
-5. Curves are symmetric about center.
+   two innermost breakpoints (the outer slope, for a curve with one nonzero
+   breakpoint) until it reaches 0 dB. That offset is the knee:
+   knee = off₁ × 10^(−att₁ / slope_in). Inside the knee the curve is flat at
+   0 dB down to the center. When the innermost breakpoint is already at 0 dB,
+   the knee is that breakpoint.
+4. If the innermost breakpoint is attenuated and the inner slope is zero or
+   negative, the curve never reaches its own 0 dB on-tune point. The library
+   errors (`fdr337:noPassband`) instead of guessing; add a breakpoint where the
+   attenuation reaches 0 dB or a few dB. `FDR_ModelII_vector_rev2` also errors
+   on such curves.
+5. Attenuation is clamped at 0 dB. A curve never has gain. An inferred outer
+   slope that would reduce attenuation (falling outermost points) is set to 0
+   with a warning.
+6. Curves are symmetric about center.
 
 The level is converted to linear power with 10^(−A/10) before integration.
 
@@ -42,10 +53,18 @@ Equation (2) needs two integrals over |f| ≤ `f_lim_mhz`:
 The code integrates on a nonuniform node set. For each separation, the
 nodes are:
 
-- every transmitter breakpoint (both signs) and a log-spaced fill around the
-  transmitter center, and
-- every receiver breakpoint and a log-spaced fill around the receiver center,
-  shifted to −Δf, where |H(f + Δf)|² peaks.
+- every transmitter breakpoint and the transmitter knee (both signs), and a
+  log-spaced fill around the transmitter center that starts a decade inside
+  the smaller of the knee and the innermost breakpoint, and
+- the same for the receiver, shifted to −Δf, where |H(f + Δf)|² peaks,
+- clamped to that separation's window.
+
+Every point where either curve's slope changes is then a node. The knee
+matters: without it, a mask whose innermost breakpoint is attenuated more than
+one decade of its inner slope (for example a single breakpoint at 26 dB with a
+20 dB/decade slope) has no nodes in its passband, and FDR came out 1 to 1.1 dB
+wrong in either direction. Raising `pts_per_decade` doesn't fix that, because
+the fill never reaches inside the knee (red team review RT-01).
 
 Each segment between two nodes integrates as an exponential, that is, linear
 in dB (`fdr_logtrap_rev1`): h × (y₂ − y₁) / ln(y₂ / y₁). This is exact when
@@ -66,12 +85,26 @@ Built-ins considered: `conv` and `xcorr` need a uniform grid at the finest
 breakpoint spacing. `integral` is exact but loops over separations. `trapz`
 is linear between nodes and takes one x vector for all columns.
 
-## Default window
+## Window
 
-The default integration window is 2 × (largest breakpoint offset or
-separation + 1 MHz). This matches `FDR_ModelII_vector_rev2`. Power beyond
-the window is ignored. For curves with shallow outer slopes, widen the window
-with `opts.f_lim_mhz` and check that FDR doesn't change.
+Power outside |f| ≤ window is ignored in both integrals; the numerator and
+denominator use the same window.
+
+- **Default:** per separation, 2 × (max(largest breakpoint offset, |Δf|) +
+  1 MHz). For a single separation this matches `FDR_ModelII_vector_rev2`. It
+  doesn't depend on the other separations in the call. With a single window
+  for the whole call, FDR at 5 MHz moved 0.58 dB when 500 MHz was added to
+  the same call (outer slope 10 dB/decade).
+- **Given (`opts.f_lim_mhz`):** one window for every separation. It must
+  hold the TX mask and the RX curve at the largest separation
+  (max(largest TX offset, max |Δf| + largest RX offset)), or the call errors.
+  A too-small window used to return FDR up to 149 dB too high.
+
+At outer slopes of 10 dB/decade or less, the power beyond the window doesn't
+converge (the integral of f^−1 or slower grows without bound), so FDR keeps
+changing as the window widens. Use realistic outer slopes (20 dB/decade or
+more), and for shallow slopes check FDR against a wider `f_lim_mhz`. A slope
+of exactly 0 raises `fdr337:flatOuterSlope`.
 
 ## Accuracy checks in the tests
 
@@ -86,11 +119,22 @@ with `opts.f_lim_mhz` and check that FDR doesn't change.
 | 7GHz_OOBE_FDR base station mask against the oracle at 0 and 125 MHz | 0.001 dB |
 | Against `FDR_ModelII_vector_rev2` (`tests/legacy/`), synthetic curves and the 7 GHz OOBE example | 0.05 dB |
 | `fdr_logtrap_rev1` on an exponential segment | 1e-12 relative |
+| Single-breakpoint and attenuated-innermost masks against the oracle (TX and RX roles) | 0.001 dB |
+| Default and compat windows against a closed form with shallow slopes | 0.0001 dB |
+| 3GPP TR 36.942 ACIR, exact for stepped masks with 1e-9 MHz steps | 0.001 dB |
+| NTIA TM 09-461 co-channel FDR = max(0, 10 log10(B_tx/B_rx)), 2000 dB/decade skirts | 0.05 dB |
+| NTIA Report 15-516 filter-point masks against the oracle | 0.001 dB |
+
+The oracle (`tests/fdr_sm337_reference_rev1.m`) re-implements the same curve
+model with its own code and integrates with `integral` between every kink, so
+it checks the integration, not the curve model or the window. The closed-form
+and published-method tests check those.
 
 ## Required separation
 
 `fdr_required_offset_rev1` inverts an FDR curve. It takes the envelope from
 the right (the FDR that holds at a separation and every larger one), so a
-local dip in FDR can't give a separation that fails further out. It
-interpolates linearly between grid points, so use a grid step finer than the
-precision you need.
+local dip in FDR can't give a separation that fails further out. If the first
+point on the curve already meets the requirement, it returns that point's
+separation (0 only when the curve starts at 0 MHz). It interpolates linearly
+between grid points, so use a grid step finer than the precision you need.
