@@ -146,7 +146,7 @@ validators first (`MATLAB:validators:*`).
 | `step_mhz` | 1 | Step of the default grid (MHz). |
 | `tx_slope_db_dec`, `rx_slope_db_dec` | `[]` | Outer slope (dB per decade, sign ignored). Empty uses the last two breakpoints. |
 | `f_lim_mhz` | Per separation: 2 × (max(largest offset, \|Δf\|) + 1) | Integration window, \|f\| ≤ `f_lim_mhz`. The default doesn't depend on the other separations in the call. A given value must hold the TX mask and the RX curve at the largest separation, or the call errors (`fdr337:windowTooSmall`). |
-| `pts_per_decade` | 400 | Density of the log-spaced integration nodes. |
+| `pts_per_decade` | 400 | Density of the log-spaced integration nodes. Run time scales with it. 400 keeps every test case within 0.0002 dB of the oracle; 100 is about 3 times faster and within 0.003 dB (worst case: the 7 GHz OOBE mask with 253 breakpoints). |
 | `max_matrix` | 2e7 | Largest node-by-separation block held in memory at once. Doesn't change results. |
 | `max_separations` | 1e6 | Most separations per call (`fdr337:tooManySeparations`). |
 
@@ -172,6 +172,15 @@ error with `fdr337:badOption`.
 | `fdr337:nonMonotonicLevel` | A curve's attenuation rises toward the center somewhere. Usually a typo. |
 | `fdr337:flatOuterSlope` | The outer slope is 0 dB/decade, so FDR depends on the window. Give an outer slope. |
 | `fdr337:positiveSlope` | `fdr_modelii_compat_rev1` got a positive slope (see the table above). |
+
+## Speed
+
+On an Apple M-series Mac in R2025b: 0.35 s for 2501 separations against the
+253-breakpoint 7 GHz OOBE mask, 0.05 s for 301 separations with 6-point
+curves, and about 1 ms for a single separation. For large sweeps, put every
+separation in one call; for repeated single-separation calls (Monte Carlo),
+the per-call overhead is small. Lower `pts_per_decade` for more speed (see the
+options table).
 
 ## Use it from another repository
 

@@ -236,9 +236,20 @@ end
 
 % ------- Numerics F7: eq. (6) approximation with an undefined bandwidth -------
 function test_f7_otr_approx_nan(tc)
+% TX flat at 2 dB beyond 1 MHz (0 dB/decade outer slope) never reaches
+% 3 dB, so B_T is undefined. (With any positive slope the exact bandwidth
+% search finds the crossing, however far out.)
 td = tc.TestData;
+tc.applyFixture(matlab.unittest.fixtures.SuppressedWarningsFixture("fdr337:flatOuterSlope"));
 [~, ~, ~, info] = fdr_sm337_vec_rev1([10 1 0], [2 0 0], td.rx_off, td.rx_att, ...
-    struct("delta_f_mhz", 0, "tx_slope_db_dec", 0.5));
+    struct("delta_f_mhz", 0, "tx_slope_db_dec", 0));
 tc.verifyTrue(isnan(info.b_t_mhz));
 tc.verifyTrue(isnan(info.otr_approx_db));
+end
+
+function test_bandwidth_exact_far_crossing(tc)
+% 2 dB at 10 MHz, then 0.5 dB/decade: reaches 3 dB two decades out, at
+% 1000 MHz, so B_T = 2000 MHz exactly (hand-derived: 2 + 0.5*log10(f/10) = 3).
+c = fdr_make_curve_rev1([10 1 0], [2 0 0], 0.5, "TX");
+tc.verifyEqual(fdr_curve_bandwidth_rev1(c, 3), 2000, "RelTol", 1e-12);
 end

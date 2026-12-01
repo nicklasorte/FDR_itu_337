@@ -81,6 +81,26 @@ millions of samples for the same case. Every separation has the same number
 of nodes, so all separations integrate as one matrix. The `max_matrix` option
 splits the matrix into blocks to bound memory; it doesn't change the results.
 
+## Speed
+
+Per separation, only the cross terms are evaluated: the TX level at the RX
+nodes and the RX level at the TX nodes. The TX level at the TX nodes and the
+RX level at the RX nodes are computed once per call. Each curve evaluation is
+one `griddedInterpolant` lookup in log10(offset); the interpolant holds the
+knee, the breakpoints, and a far point on the outer slope, so it reproduces
+the curve model exactly. Both integrals are taken from dB values directly,
+segment = h · y_max · (1 − e^(−E))/E with E = (ln 10/10)·|ΔA|, which needs
+one exponential per segment, no logarithm, and no branches. Together these
+made the code about 2 times faster with results unchanged to 1e-11 dB.
+Cost then scales with the number of nodes, set by `pts_per_decade`.
+
+| `pts_per_decade` | Worst error against the oracle (test cases) | Time, 2501 separations, 7 GHz OOBE mask |
+| --- | --- | --- |
+| 50 | 0.0047 dB | 0.075 s |
+| 100 | 0.0025 dB | 0.11 s |
+| 200 | 0.0007 dB | 0.19 s |
+| 400 (default) | 0.0002 dB | 0.34 s |
+
 Built-ins considered: `conv` and `xcorr` need a uniform grid at the finest
 breakpoint spacing. `integral` is exact but loops over separations. `trapz`
 is linear between nodes and takes one x vector for all columns.

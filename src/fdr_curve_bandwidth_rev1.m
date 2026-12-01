@@ -13,12 +13,15 @@ function bw_mhz = fdr_curve_bandwidth_rev1(c, a_db)
 %     c     curve struct from fdr_make_curve_rev1
 %     a_db  attenuation (dB), positive
 %
-%   Method: evaluates the level on a fine log grid that starts a decade
-%   inside the knee (so the first point is at 0 dB), finds the first grid
-%   point at or above a_db, and interpolates linearly in log10(offset)
-%   between it and the point before, which is exact for this curve model.
-%   Built-ins considered: fzero needs a sign change bracket per call and a
-%   function handle; the grid search is simpler and vectorized.
+%   Method (exact): the curve is piecewise linear in dB against
+%   log10(offset) between the points of its interpolant c.F (knee,
+%   breakpoints, and a far point on the outer slope). The first of those
+%   points at or above a_db ends the segment that contains the crossing,
+%   and linear interpolation in log10(offset) inside that segment gives the
+%   crossing exactly. Earlier versions searched a 20000-point grid, which
+%   cost about 2 ms per call.
+%   Built-ins considered: fzero needs a bracket and a function handle per
+%   call; the segment search is exact and O(number of breakpoints).
 %
 %   See also fdr_curve_level_rev1, fdr_sm337_vec_rev1.
 
@@ -26,16 +29,19 @@ arguments
     c (1,1) struct
     a_db (1,1) double {mustBePositive, mustBeFinite}
 end
-% Grid from a decade inside the knee (level 0 dB) to a decade past the
-% outermost breakpoint, 20000 points.
-f_lo = min(c.knee, c.off(1)) / 10;
-f_grid = logspace(log10(f_lo), log10(c.off(end)) + 1, 20000);
-a = fdr_curve_level_rev1(c, f_grid);
-k = find(a >= a_db, 1);             % first grid point at or above a_db
+x = c.F.GridVectors{1};             % log10(offset) of the curve's points
+a = c.F.Values;                     % attenuation (dB) at those points
+k = find(a >= a_db, 1);             % first point at or above a_db
 if isempty(k)
-    bw_mhz = NaN;                   % never reaches a_db on the grid
+    bw_mhz = NaN;                   % never reaches a_db
+elseif k == 1
+    % The first point is the knee (0 dB) or a 0 dB innermost breakpoint,
+    % so it can only be >= a_db if a_db <= 0, which the validator rejects.
+    % Kept for safety: the level is flat at a(1) inside the first point.
+    bw_mhz = 2 * 10 ^ x(1);
 else
-    % a(1) is 0 dB, so k >= 2 and the bracket [k-1, k] exists.
-    bw_mhz = 2 * 10 ^ interp1(a(k-1:k), log10(f_grid(k-1:k)), a_db);
+    % Crossing inside segment [k-1, k], where a(k-1) < a_db <= a(k).
+    xc = x(k-1) + (a_db - a(k-1)) * (x(k) - x(k-1)) / (a(k) - a(k-1));
+    bw_mhz = 2 * 10 ^ xc;
 end
 end
