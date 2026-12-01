@@ -1,0 +1,59 @@
+# CLAUDE.md — FDR_itu_337
+
+Foundational MATLAB library for frequency dependent rejection (FDR), Rec.
+ITU-R SM.337-6 Annex 1. Other analysis repos pin it as a submodule. Public
+repository: public and cleared material only.
+
+## When you use this library from another repo
+
+1. Add it as a submodule in `external/FDR_itu_337`, pinned at a commit.
+   Don't copy the files and don't edit them in the other repo. Fix bugs here
+   and bump the pin.
+2. Call `setup_fdr337_rev1()` once per session.
+3. Call `fdr_sm337_vec_rev1(tx_off_mhz, tx_att_db, rx_off_mhz, rx_att_db, opts)`.
+   Pass all separations in one call in `opts.delta_f_mhz`; don't loop over
+   separations.
+4. To get the separation that meets a required FDR, pass the FDR curve to
+   `fdr_required_offset_rev1`. Use a fine grid (for example 0.1 MHz).
+
+### Getting the inputs right
+
+- Offsets are one-sided, in MHz, strictly descending, ending at 0.
+- Attenuations are positive dB at each offset, ending at 0. Convert
+  "dBc" or "dB below peak" masks to positive attenuation. Don't pass
+  negative values.
+- If a mask is given as bandwidths (for example −3 dB, −20 dB, −40 dB, −60 dB
+  bandwidths), halve each bandwidth to get the one-sided offset.
+- Masks with a single nonzero breakpoint need an outer slope:
+  `opts.tx_slope_db_dec` or `opts.rx_slope_db_dec`.
+- FDR is a positive loss in dB. Subtract it from the co-channel interference.
+- When outer slopes are shallow, widen `opts.f_lim_mhz` and confirm FDR
+  doesn't change.
+- Errors use the `fdr337:` prefix. Catch by identifier, not by message.
+
+## Rules for changing this repo
+
+- MATLAB R2025b, base MATLAB only. No toolbox dependencies.
+- Version-suffixed files. Don't change the behavior of a `_revN` function
+  that other repos use; add `_rev(N+1)` and mark the old one superseded in
+  its help text.
+- `arguments` blocks, `snake_case`, preallocation, `error()` with an
+  `fdr337:` identifier. Fail loudly.
+- Every function has unit tests in `tests/`. Before each commit, run
+  `run_all_tests` and `checkcode` on every changed file, and fix or justify
+  each message.
+- Don't relax a test tolerance to make a test pass. Report the failure.
+- Test curves are synthetic. Don't commit system data or internal documents.
+- Keep `README.md` (API tables) and `docs/METHOD.md` in step with the code.
+- Push to `main` when Nick asks; otherwise use a branch.
+
+## Layout
+
+| Path | Contents |
+| --- | --- |
+| `src/` | Library functions |
+| `tests/` | `test_fdr_rev1.m` (equation checks), `test_fdr_api_rev1.m` (interface), `fdr_sm337_reference_rev1.m` (quadrature oracle, tests only) |
+| `examples/` | Runnable examples |
+| `docs/METHOD.md` | Equations, curve model, integration method, accuracy checks |
+| `setup_fdr337_rev1.m` | Adds `src/` to the path |
+| `run_all_tests.m` | Runs the suite and errors on any failure |
