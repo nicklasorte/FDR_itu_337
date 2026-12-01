@@ -107,7 +107,7 @@ VD = [[-rx_off, flip(rx_off(1:end-1))].', -[rx_att, flip(rx_att(1:end-1))].'];
 % On-tune TX mask sampled on DeltaFreq, in dB below the peak (<= 0). The
 % curve warnings were already raised by fdr_sm337_vec_rev1; don't repeat.
 w = warning("off", "fdr337:flatOuterSlope");
-restore = onCleanup(@() warning(w)); %#ok<NASGU> restores the warning state on exit
+restore = onCleanup(@() warning(w));    % restores the warning state on exit
 tx = fdr_make_curve_rev1(tx_off, tx_att, TXSlope, "TX");
 trans_mask = [DeltaFreq.', -fdr_curve_level_rev1(tx, DeltaFreq).'];
 end
