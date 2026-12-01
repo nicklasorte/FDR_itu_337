@@ -106,7 +106,8 @@ end
 
 % ---- Check the curves (row vectors out, errors on bad input). The curve
 % ---- warnings are raised once, by fdr_sm337_vec_rev1 below.
-w0 = warning("off", "fdr337:nonMonotonicLevel");
+w0 = warning;                           % full state; one id changed below
+warning("off", "fdr337:nonMonotonicLevel");
 [tx_off, tx_att] = fdr_check_curve_rev1(array_tx_rf, array_tx_mask, "TX");
 [rx_off, rx_att] = fdr_check_curve_rev1(array_rx_if, array_rx_insert_loss, "RX");
 warning(w0);
@@ -134,10 +135,11 @@ VD = [[-rx_off, flip(rx_off(1:end-1))].', -[rx_att, flip(rx_att(1:end-1))].'];
 
 % On-tune TX mask sampled on DeltaFreq, in dB below the peak (<= 0). The
 % curve warnings were already raised by fdr_sm337_vec_rev1; don't repeat.
-w = warning("off", "fdr337:flatOuterSlope");
+w = warning;                            % full warning state, restored on exit
+restore = onCleanup(@() warning(w));
+warning("off", "fdr337:flatOuterSlope");
 warning("off", "fdr337:shallowOuterSlope");
 warning("off", "fdr337:passbandRipple");
-restore = onCleanup(@() warning(w));    % restores the warning state on exit
 tx = fdr_make_curve_rev1(tx_off, tx_att, TXSlope, "TX");
 trans_mask = [DeltaFreq.', -fdr_curve_level_rev1(tx, DeltaFreq).'];
 end

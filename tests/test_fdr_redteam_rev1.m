@@ -424,3 +424,14 @@ r = fdr_sm337_reference_rev1([22 6.85 2.2 0.45 0.34 0], [60 40 20 3 0 0], ...
     td.rx_off, td.rx_att, d, info.f_lim_mhz);
 tc.verifyEqual(f, r(:), "AbsTol", 1e-3);
 end
+
+% ------- Second review, RT-24: compat leaves the warning state unchanged -------
+function test_rt24_compat_restores_warning_state(tc)
+% compat silences curve warnings while it builds trans_mask; it used to
+% restore only one of the three, leaving shallowOuterSlope and
+% passbandRipple off for the rest of the session.
+td = tc.TestData;
+before = warning;
+fdr_modelii_compat_rev1(NaN, 1, [10 1 0], td.rx_off, [40 0 0], td.rx_att, -60, -60, 1);
+tc.verifyEqual(warning, before);
+end
