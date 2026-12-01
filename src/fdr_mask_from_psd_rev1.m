@@ -68,8 +68,8 @@ att = level_0 - level_db;
 excess = -min(att);                     % how far the highest level is above on-tune
 if excess > tol_db
     error("fdr337:peakNotOnTune", ...
-        ["The level at 0 MHz is %.6g dB below the peak; the curve must peak at " ...
-         "0 MHz. If this is rounding noise, pass tol_db >= %.6g."], excess, excess);
+        "The level at 0 MHz is %.6g dB below the peak; the curve must peak at " + ...
+         "0 MHz. If this is rounding noise, pass tol_db >= %.6g.", excess, excess);
 end
 att = max(att, 0);                      % rounding noise within tol_db -> 0 dB
 

@@ -39,7 +39,7 @@ function df_req_mhz = fdr_required_offset_rev1(delta_f_mhz, fdr_db, fdr_req_db)
 arguments
     delta_f_mhz (:,1) double {mustBeFinite, mustBeNonnegative}
     fdr_db (:,1) double {mustBeFinite}
-    fdr_req_db {mustBeNonnan}
+    fdr_req_db {mustBeNonNan}
 end
 % Reject char/logical/complex requirements: '40' would become [52 48].
 if ~isnumeric(fdr_req_db) || ~isreal(fdr_req_db)

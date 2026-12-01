@@ -76,8 +76,8 @@ end
 % ---- Positive slopes: the old function took the sign literally.
 if (~isempty(TXSlope) && TXSlope > 0) || (~isempty(RXSlope) && RXSlope > 0)
     warning("fdr337:positiveSlope", ...
-        ["A positive outer slope is used as an attenuation increase of |slope| dB/decade. " ...
-         "FDR_ModelII_vector_rev2 used it as a decrease; use negative slopes, such as -60."]);
+        "A positive outer slope is used as an attenuation increase of |slope| dB/decade. " + ...
+         "FDR_ModelII_vector_rev2 used it as a decrease; use negative slopes, such as -60.");
 end
 
 % ---- Check the curves (row vectors out, errors on bad input).
