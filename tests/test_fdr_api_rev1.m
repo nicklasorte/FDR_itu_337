@@ -72,7 +72,7 @@ td = tc.TestData;
 [~, d, ~, info] = fdr_sm337_vec_rev1(td.tx_off, td.tx_att, td.rx_off, td.rx_att, ...
     struct("step_mhz", 2));
 tc.verifyEqual(d, (0:2:25).');                      % 0 : step : max offset + 1
-tc.verifyEqual(info.f_lim_mhz, 2 * (25 + 1));       % 2 x (largest offset or df + 1)
+tc.verifyEqual(info.f_lim_mhz, 2 * (24 + 1));       % 2 x (largest offset 24 or df 24, + 1)
 end
 
 function test_otr_equals_fdr_at_zero(tc)
