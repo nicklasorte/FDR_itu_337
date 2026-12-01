@@ -284,20 +284,22 @@ end
 function q = logtrap_db(x, a_db)
 % Column-wise integral of y = 10^(-a_db/10) over nodes x (same size,
 % columns sorted), exact when a_db is linear in x between nodes (the
-% same rule as fdr_logtrap_rev1, written in dB so no logarithm is needed):
-%   int y = h * (y2 - y1) / ln(y2/y1),  ln(y2/y1) = -c * (a2 - a1),
-%   c = ln(10)/10.
-% Segments with |c * (a2 - a1)| <= 1e-5 use the trapezoidal rule, whose
-% relative error there is below 1e-11; an underflowed y (above about
-% 3000 dB) contributes its exact exponential tail or 0.
+% same rule as fdr_logtrap_rev1, written in dB). For a segment of width h
+% whose ends differ by E = (ln 10 / 10) * |a2 - a1| nepers:
+%
+%   int y = h * y_max * (1 - exp(-E)) / E
+%
+% where y_max is the larger end. This is the same value as
+% h*(y2 - y1)/ln(y2/y1), but it can't overflow (it starts from the larger
+% end and only decays), expm1 keeps it accurate as E -> 0, and E = 0 (a
+% flat segment) gives h * y. No branches or logical indexing, so the whole
+% block is a few array operations.
 c = log(10) / 10;
-y = exp(-c * a_db);
-h = diff(x, 1, 1);
-e = -c * diff(a_db, 1, 1);                          % ln(y2/y1)
-y1 = y(1:end-1, :);
-y2 = y(2:end, :);
-seg = h .* (y1 + y2) / 2;                           % trapezoid (fallback)
-use = abs(e) > 1e-5;
-seg(use) = h(use) .* (y2(use) - y1(use)) ./ e(use);
+a1 = a_db(1:end-1, :);
+a2 = a_db(2:end, :);
+e = c * abs(a2 - a1);                               % E, nepers, >= 0
+flat = (e == 0);
+g = -expm1(-e) ./ (e + flat) + flat;                % (1 - exp(-E))/E, 1 at E = 0
+seg = diff(x, 1, 1) .* exp(-c * min(a1, a2)) .* g;  % h * y_max * g
 q = sum(seg, 1).';
 end
