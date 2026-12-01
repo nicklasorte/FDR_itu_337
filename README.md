@@ -218,7 +218,7 @@ report.
 run_all_tests              % or: runtests("tests")
 ```
 
-The suite has 88 tests in five files:
+The suite has 103 tests in five files:
 
 | File | What it checks |
 | --- | --- |
@@ -226,7 +226,7 @@ The suite has 88 tests in five files:
 | `test_fdr_api_rev1.m` | Setup, the example, input shapes, default grid and window, `info` |
 | `test_fdr_workflow_rev1.m` | PSD masks, agreement with `FDR_ModelII_vector_rev2` (vendored in `tests/legacy/` as a test-only oracle), and the 7GHz_OOBE_FDR base station mask |
 | `test_fdr_published_rev1.m` | Closed forms and conventions published by others: 3GPP TR 36.942 ACIR, NTIA TM 09-461 co-channel FDR, NTIA Report 15-516 filter-point masks |
-| `test_fdr_redteam_rev1.m` | One regression test per finding of the [red team review](reviews/red-team/2026-12-01-fdr-library.md) |
+| `test_fdr_redteam_rev1.m` | One or more regression tests per finding of the [red team review](reviews/red-team/2026-12-01-fdr-library.md) and the [re-review](reviews/red-team/2026-12-01-fdr-library-rereview.md) |
 
 GitHub Actions runs the suite on R2025b on every push.
 
@@ -246,3 +246,7 @@ port:
   attenuated innermost breakpoints (FDR was up to 1.1 dB off), an error for
   masks with no passband (was up to 18 dB off), window and size guards, the
   per-separation default window, and type checks on every input.
+- Fixes from the re-review the same day: passband-ripple handling, the
+  6-decade knee limit, shallow-slope warnings, documented legacy differences
+  (up to 23 dB on falling outer slopes), and type and class checks on every
+  argument.
