@@ -286,3 +286,141 @@ c = fdr_make_curve_rev1([1 0], [60 0], 10, "TX");
 tc.verifyEqual(c.knee, 1e-6, "RelTol", 1e-12);
 tc.verifyError(@() fdr_make_curve_rev1([1 0], [61 0], 10, "TX"), "fdr337:noPassband");
 end
+
+% ------- Second review, RT-15: falling outermost points, no slope -------
+function test_rt15_negative_inferred_slope_warns_and_clamps(tc)
+% RX [30 20 5 1 0]/[50 55 30 3 0]: attenuation falls from 55 to 50 dB
+% between 20 and 30 MHz. The outer slope is clamped to 0 (FDR then tends to
+% the 50 dB plateau) and the warning says so. FDR_ModelII_vector_rev2 kept
+% the falling slope and gave 26.6 dB at 200 MHz (documented difference).
+tc.applyFixture(matlab.unittest.fixtures.SuppressedWarningsFixture("fdr337:nonMonotonicLevel"));
+c = tc.verifyWarning(@() fdr_make_curve_rev1([30 20 5 1 0], [50 55 30 3 0], [], "RX"), ...
+    "fdr337:flatOuterSlope");
+tc.verifyEqual(c.slope, 0);
+[msg, ~] = lastwarn;
+tc.verifySubstring(msg, "falling attenuation");
+end
+
+% ------- Second review, RT-16: passband ripple accepted -------
+function test_rt16_passband_ripple_mask_runs(tc)
+% PSD peaking at 0 MHz with 0.1-0.4 dB in-band ripple: att at 10 MHz is
+% 0.2 dB and at 20 MHz 0.1 dB (falling outward). It used to error
+% noPassband; now it runs with fdr337:passbandRipple, the region inside
+% 10 MHz is 0 dB, and it matches the oracle (same rule).
+[o, a] = fdr_mask_from_psd_rev1([0 10 20 40 49 50 60 100], ...
+    [70.8 70.6 70.7 70.5 70.4 40 20 10]);
+tc.applyFixture(matlab.unittest.fixtures.SuppressedWarningsFixture("fdr337:nonMonotonicLevel"));
+opts = struct("delta_f_mhz", [0 30 60 120], "tx_slope_db_dec", -60);
+td = tc.TestData;
+f = tc.verifyWarning(@() fdr_sm337_vec_rev1(o, a, td.rx_off, td.rx_att, opts), ...
+    "fdr337:passbandRipple");
+w = warning("off", "fdr337:passbandRipple"); restore = onCleanup(@() warning(w));
+[~, ~, ~, info] = fdr_sm337_vec_rev1(o, a, td.rx_off, td.rx_att, opts);
+r = fdr_sm337_reference_rev1(o, a, td.rx_off, td.rx_att, opts.delta_f_mhz, ...
+    info.f_lim_mhz, -60, []);
+tc.verifyEqual(f, r(:), "AbsTol", 1e-3);
+c = fdr_make_curve_rev1(o, a, -60, "TX");
+tc.verifyEqual(fdr_curve_level_rev1(c, [0 5 9.99]), [0 0 0], "AbsTol", 1e-12);
+end
+
+function test_rt16_three_db_boundary(tc)
+% 3 dB or more with a flat inner slope is still noPassband.
+tc.verifyError(@() fdr_make_curve_rev1([20 5 0], [3 3 0], -60, "TX"), "fdr337:noPassband");
+w = warning("off", "fdr337:passbandRipple"); restore = onCleanup(@() warning(w));
+c = fdr_make_curve_rev1([20 5 0], [2.99 2.99 0], -60, "TX");
+tc.verifyLessThan(c.knee, 5);
+end
+
+% ------- Second review, RT-17: char and logical outside opts -------
+function test_rt17_char_logical_rejected_everywhere(tc)
+c = fdr_make_curve_rev1([10 1 0], [40 0 0], [], "TX");
+tc.verifyError(@() fdr_required_offset_rev1('0123', [0 2 4 6], 4), "MATLAB:validators:mustBeNumeric");
+tc.verifyError(@() fdr_required_offset_rev1([0 1 2], 'abc', 98), "MATLAB:validators:mustBeNumeric");
+tc.verifyError(@() fdr_mask_from_psd_rev1([0 1], [0 0.5], '1'), "MATLAB:validators:mustBeNumeric");
+tc.verifyError(@() fdr_mask_from_psd_rev1([false true], [0 -3]), "MATLAB:validators:mustBeNumeric");
+tc.verifyError(@() fdr_make_curve_rev1([10 1 0], [40 0 0], '6', "TX"), "fdr337:badSlope");
+tc.verifyError(@() fdr_curve_level_rev1(c, '5'), "MATLAB:validators:mustBeNumeric");
+tc.verifyError(@() fdr_curve_bandwidth_rev1(c, '3'), "MATLAB:validators:mustBeNumeric");
+end
+
+% ------- Second review, RT-18: integer, single, sparse, vector slopes -------
+function test_rt18_numeric_classes_become_double(tc)
+td = tc.TestData;
+base = fdr_sm337_vec_rev1([10 1 0], [40 0 0], td.rx_off, td.rx_att, struct("step_mhz", 1));
+f1 = fdr_sm337_vec_rev1([10 1 0], [40 0 0], td.rx_off, td.rx_att, struct("step_mhz", int32(1)));
+[f2, d2, otr2] = fdr_sm337_vec_rev1([10 1 0], [40 0 0], td.rx_off, td.rx_att, ...
+    struct("step_mhz", single(1), "f_lim_mhz", single(60)));
+f3 = fdr_sm337_vec_rev1(sparse([10 1 0]), sparse([40 0 0]), td.rx_off, td.rx_att, struct("step_mhz", 1));
+tc.verifyEqual(f1, base);
+tc.verifyClass(f2, "double"); tc.verifyClass(d2, "double"); tc.verifyClass(otr2, "double");
+tc.verifyEqual(f3, base);
+tc.verifyError(@() fdr_modelii_compat_rev1(NaN, 1, [10 1 0], td.rx_off, [40 0 0], td.rx_att, ...
+    [-60 -60], [], 1), "fdr337:badSlope");
+end
+
+% ------- Second review, RT-19: default-grid size guard counts exactly -------
+function test_rt19_default_grid_count_exact(tc)
+% Largest offset 2.3 MHz, step 0.1: 0:0.1:3.3 has 34 points (the floor
+% estimate said 33, and 34 values came back with max_separations = 33).
+tc.verifyError(@() fdr_sm337_vec_rev1([2.3 1 0], [40 3 0], [2.3 1 0], [40 3 0], ...
+    struct("step_mhz", 0.1, "max_separations", 33)), "fdr337:tooManySeparations");
+[~, d] = fdr_sm337_vec_rev1([2.3 1 0], [40 3 0], [2.3 1 0], [40 3 0], ...
+    struct("step_mhz", 0.1, "max_separations", 34));
+tc.verifyNumElements(d, 34);
+end
+
+% ------- Second review, RT-20: compat keeps the size guard -------
+function test_rt20_compat_size_guard(tc)
+td = tc.TestData;
+% end = 25 MHz, step 2e-5 MHz -> 2.5e6 separations > 1e6
+t0 = tic;
+tc.verifyError(@() fdr_modelii_compat_rev1(NaN, 1, [10 1 0], td.rx_off, [40 0 0], ...
+    td.rx_att, -60, -60, 2e-5), "fdr337:tooManySeparations");
+tc.verifyLessThan(toc(t0), 5);
+end
+
+% ------- Second review, RT-21: shallow outer slope warns -------
+function test_rt21_shallow_slope_warns(tc)
+tc.verifyWarning(@() fdr_make_curve_rev1([10 1 0], [40 0 0], 1e-9, "TX"), "fdr337:shallowOuterSlope");
+tc.verifyWarning(@() fdr_make_curve_rev1([10 1 0], [40 0 0], 10, "TX"), "fdr337:shallowOuterSlope");
+tc.verifyWarningFree(@() fdr_make_curve_rev1([10 1 0], [40 0 0], 10.5, "TX"));
+% The CLAUDE.md noPassband fix example runs warning-free with a slope.
+td = tc.TestData;
+tc.verifyWarningFree(@() fdr_sm337_vec_rev1([20 5.001 5 0], [45 45 0 0], td.rx_off, td.rx_att, ...
+    struct("delta_f_mhz", [0 10], "tx_slope_db_dec", -60)));
+end
+
+% ------- Second review, RT-22: compat warns once -------
+function test_rt22_compat_nonmonotonic_warns_once(tc)
+% A rippled TX curve used to raise fdr337:nonMonotonicLevel twice (compat
+% checked the curves, then fdr_sm337_vec_rev1 checked them again). evalc
+% captures the warning text shown in the Command Window.
+td = tc.TestData; %#ok<NASGU> used inside evalc
+w = warning("on", "fdr337:nonMonotonicLevel"); restore = onCleanup(@() warning(w));
+out = evalc("fdr_modelii_compat_rev1(NaN, 1, [10 5 1 0], td.rx_off, [40 50 3 0], td.rx_att, -60, -60, 1);");
+tc.verifyEqual(count(out, "not nonincreasing"), 1);
+end
+
+% ------- Second review, RT-23: empty option fields mean the default -------
+function test_rt23_empty_fields_are_defaults(tc)
+td = tc.TestData;
+f_def = fdr_sm337_vec_rev1([10 1 0], [40 0 0], td.rx_off, td.rx_att);
+f_emp = fdr_sm337_vec_rev1([10 1 0], [40 0 0], td.rx_off, td.rx_att, ...
+    struct("step_mhz", [], "pts_per_decade", [], "max_matrix", [], ...
+    "max_separations", [], "f_lim_mhz", [], "delta_f_mhz", []));
+tc.verifyEqual(f_emp, f_def);
+end
+
+% ------- Second review, mutation M7: default window grows with |df| -------
+function test_m7_default_window_follows_separation(tc)
+% Separations beyond every offset: the default window must be
+% 2 x (|df| + 1) there, and FDR must match the oracle on those windows.
+td = tc.TestData;
+d = [0 10 50 150];
+[f, ~, ~, info] = fdr_sm337_vec_rev1([22 6.85 2.2 0.45 0.34 0], [60 40 20 3 0 0], ...
+    td.rx_off, td.rx_att, struct("delta_f_mhz", d));
+tc.verifyEqual(info.f_lim_mhz, 2 * (max(24, d(:)) + 1));
+r = fdr_sm337_reference_rev1([22 6.85 2.2 0.45 0.34 0], [60 40 20 3 0 0], ...
+    td.rx_off, td.rx_att, d, info.f_lim_mhz);
+tc.verifyEqual(f, r(:), "AbsTol", 1e-3);
+end

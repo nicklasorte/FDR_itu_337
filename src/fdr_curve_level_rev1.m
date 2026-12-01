@@ -29,7 +29,7 @@ function a = fdr_curve_level_rev1(c, f)
 
 arguments
     c (1,1) struct
-    f double {mustBeFinite}
+    f {mustBeNumeric, mustBeReal, mustBeFinite}   % no char: '5' is not 53 MHz
 end
-a = c.F(log10(max(abs(f), realmin)));
+a = c.F(log10(max(abs(double(full(f))), realmin)));
 end

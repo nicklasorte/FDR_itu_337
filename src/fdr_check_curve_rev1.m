@@ -47,8 +47,8 @@ if ~isnumeric(off) || ~isreal(off) || ~isnumeric(att) || ~isreal(att)
 end
 
 % Work with double row vectors whatever the input orientation or class.
-off = double(off(:).');
-att = double(att(:).');
+off = double(full(off(:).'));
+att = double(full(att(:).'));
 
 if numel(off) ~= numel(att)
     error("fdr337:lengthMismatch", ...

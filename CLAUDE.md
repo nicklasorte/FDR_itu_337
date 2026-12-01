@@ -33,11 +33,15 @@ repository: public and cleared material only.
 - If the innermost breakpoint is attenuated (for example "0 dBc in channel,
   45 dB from 5 MHz out" written as `[20 5 0]`/`[45 45 0]`), the curve has no
   path to 0 dB and the call errors `fdr337:noPassband`. Add the channel edge
-  as a 0 dB (or 3 dB) breakpoint: `[20 5.001 5 0]`/`[45 45 0 0]`.
+  as a 0 dB (or 3 dB) breakpoint, and give an outer slope:
+  `[20 5.001 5 0]`/`[45 45 0 0]` with `opts.tx_slope_db_dec = -60`.
+  Masks with in-band ripple below 3 dB run, with `fdr337:passbandRipple`.
 - Leave `opts.f_lim_mhz` empty unless you have a reason; the default is per
   separation. A given window that's too small errors `fdr337:windowTooSmall`.
-- Treat warnings as problems to fix: `fdr337:flatOuterSlope` means FDR depends
-  on the window; `fdr337:nonMonotonicLevel` usually means points out of order.
+- Treat warnings as problems to fix: `fdr337:flatOuterSlope` and
+  `fdr337:shallowOuterSlope` mean FDR depends on the window;
+  `fdr337:nonMonotonicLevel` usually means points out of order;
+  `fdr337:passbandRipple` means the passband was flattened to 0 dB.
 - FDR is a positive loss in dB. Subtract it from the co-channel interference.
 - When outer slopes are shallow, widen `opts.f_lim_mhz` and confirm FDR
   doesn't change.

@@ -44,12 +44,14 @@ function [off_mhz, att_db] = fdr_mask_from_psd_rev1(offset_mhz, level_db, tol_db
 %   See also fdr_sm337_vec_rev1.
 
 arguments
-    offset_mhz double {mustBeVector, mustBeFinite, mustBeNonnegative}
-    level_db double {mustBeVector, mustBeFinite}
-    tol_db (1,1) double {mustBeNonnegative, mustBeFinite} = 0
+    offset_mhz {mustBeNumeric, mustBeReal, mustBeVector, mustBeFinite, mustBeNonnegative}
+    level_db {mustBeNumeric, mustBeReal, mustBeVector, mustBeFinite}
+    tol_db (1,1) {mustBeNumeric, mustBeReal, mustBeNonnegative, mustBeFinite} = 0
 end
-offset_mhz = offset_mhz(:).';
-level_db = level_db(:).';
+% mustBeNumeric rejects char and logical (a char tol_db '1' would be 49 dB).
+offset_mhz = double(full(offset_mhz(:).'));
+level_db = double(full(level_db(:).'));
+tol_db = double(tol_db);
 if numel(offset_mhz) ~= numel(level_db)
     error("fdr337:lengthMismatch", ...
         "offset_mhz and level_db differ in length (%d and %d).", ...

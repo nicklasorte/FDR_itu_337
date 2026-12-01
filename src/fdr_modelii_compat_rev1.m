@@ -24,6 +24,20 @@ function [FDR_dB, ED, VD, OTR, DeltaFreq, single_fdr_loss, trans_mask] = fdr_mod
 %     - Masks whose innermost breakpoint is attenuated with a flat inner
 %       slope: the old function errored inside griddedInterpolant; this
 %       one errors with fdr337:noPassband and says how to fix the mask.
+%     - Receiver or emission curves whose two outermost points have
+%       falling attenuation, with no slope given. The old function
+%       extrapolated the falling slope (the spectrum rises back to 0 dB far
+%       out); this one clamps the outer slope to 0 and warns
+%       fdr337:flatOuterSlope. FDR can differ by 20 dB or more.
+%     - Masks with in-band ripple (innermost breakpoint below 3 dB with
+%       attenuation not falling toward the center): both run; this one
+%       treats the region inside that breakpoint as 0 dB and warns
+%       fdr337:passbandRipple.
+%     - Warning and error identifiers are fdr337:* instead of
+%       FDR_ModelII_app:*. Update any warning("off", ...) or identifier
+%       checks. New warnings: fdr337:flatOuterSlope (outer slope 0),
+%       fdr337:shallowOuterSlope (outer slope <= 10 dB/decade).
+%     - The size guard (1e6 separations) applies.
 %     - Seven inputs (no RXSlope) are accepted, meaning RXSlope = [].
 %
 %   Inputs (same as FDR_ModelII_vector_rev2):
@@ -61,17 +75,27 @@ arguments
     array_rx_if {mustBeVector, mustBeFinite}
     array_tx_mask {mustBeVector, mustBeFinite}
     array_rx_insert_loss {mustBeVector, mustBeFinite}
-    TXSlope double = []
-    RXSlope double = []
-    Delta_Freq_Step double = 1
+    TXSlope = []
+    RXSlope = []
+    Delta_Freq_Step = 1
+end
+% ---- Slopes: [] or a real numeric scalar (a vector used to fail with
+% ---- MATLAB:nonLogicalConditional below; char '6' would be 54).
+for slope = {TXSlope, RXSlope}
+    v = slope{1};
+    if ~isempty(v) && ~(isnumeric(v) && isreal(v) && isscalar(v) && isfinite(v))
+        error("fdr337:badSlope", "TXSlope and RXSlope must be [] or a finite real numeric scalar (dB/decade).");
+    end
 end
 % ---- Output grid step, as in the old function (empty means 1 MHz).
 if isempty(Delta_Freq_Step)
     Delta_Freq_Step = 1;
 end
-if ~(isscalar(Delta_Freq_Step) && isfinite(Delta_Freq_Step) && Delta_Freq_Step > 0)
+if ~(isnumeric(Delta_Freq_Step) && isreal(Delta_Freq_Step) && isscalar(Delta_Freq_Step) ...
+        && isfinite(Delta_Freq_Step) && Delta_Freq_Step > 0)
     error("fdr337:badStep", "Delta_Freq_Step must be a positive finite scalar (MHz).");
 end
+Delta_Freq_Step = double(Delta_Freq_Step);
 
 % ---- Positive slopes: the old function took the sign literally.
 if (~isempty(TXSlope) && TXSlope > 0) || (~isempty(RXSlope) && RXSlope > 0)
@@ -80,18 +104,22 @@ if (~isempty(TXSlope) && TXSlope > 0) || (~isempty(RXSlope) && RXSlope > 0)
          "FDR_ModelII_vector_rev2 used it as a decrease; use negative slopes, such as -60.");
 end
 
-% ---- Check the curves (row vectors out, errors on bad input).
+% ---- Check the curves (row vectors out, errors on bad input). The curve
+% ---- warnings are raised once, by fdr_sm337_vec_rev1 below.
+w0 = warning("off", "fdr337:nonMonotonicLevel");
 [tx_off, tx_att] = fdr_check_curve_rev1(array_tx_rf, array_tx_mask, "TX");
 [rx_off, rx_att] = fdr_check_curve_rev1(array_rx_if, array_rx_insert_loss, "RX");
+warning(w0);
 
 % ---- Separation grid and window, exactly as in the old function.
 end_freq = max([max(rx_off) + 1, max(tx_off) + 1, abs(freq_sep)]);
 DeltaFreq = -end_freq:Delta_Freq_Step:end_freq;
 
 % ---- FDR on that grid with one fixed window, |f| <= 2*end.
+% The size guard applies here too (default 1e6 separations, that is a
+% Delta_Freq_Step down to about 2*end/1e6 MHz).
 opts = struct("delta_f_mhz", DeltaFreq, "f_lim_mhz", 2 * end_freq, ...
-    "tx_slope_db_dec", TXSlope, "rx_slope_db_dec", RXSlope, ...
-    "max_separations", max(1e6, numel(DeltaFreq)));
+    "tx_slope_db_dec", TXSlope, "rx_slope_db_dec", RXSlope);
 FDR_dB = fdr_sm337_vec_rev1(tx_off, tx_att, rx_off, rx_att, opts);
 
 % ---- The remaining outputs, in the old function's conventions.
@@ -107,6 +135,8 @@ VD = [[-rx_off, flip(rx_off(1:end-1))].', -[rx_att, flip(rx_att(1:end-1))].'];
 % On-tune TX mask sampled on DeltaFreq, in dB below the peak (<= 0). The
 % curve warnings were already raised by fdr_sm337_vec_rev1; don't repeat.
 w = warning("off", "fdr337:flatOuterSlope");
+warning("off", "fdr337:shallowOuterSlope");
+warning("off", "fdr337:passbandRipple");
 restore = onCleanup(@() warning(w));    % restores the warning state on exit
 tx = fdr_make_curve_rev1(tx_off, tx_att, TXSlope, "TX");
 trans_mask = [DeltaFreq.', -fdr_curve_level_rev1(tx, DeltaFreq).'];

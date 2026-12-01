@@ -35,12 +35,15 @@ Each curve is a set of breakpoints (offset in MHz, attenuation in dB):
    negative, or so shallow that the knee is more than 6 decades inside the
    breakpoint, the curve never reaches (or never usefully reaches) its own
    0 dB on-tune point. A slope just above flat put the knee at 1e-270 MHz,
-   built over 200000 nodes, or underflowed and crashed. An innermost
-   attenuation that is only rounding noise (about 1e-14 dB) is treated as
-   0 dB. The library
+   built over 200000 nodes, or underflowed and crashed. If the innermost
+   attenuation is below 3 dB (inside the 3 dB passband, as in a measured mask
+   with in-band ripple), the region inside it is taken as 0 dB with a step at
+   the breakpoint, and the call warns `fdr337:passbandRipple`; at 3 dB or more
+   it errors `fdr337:noPassband`. An innermost attenuation that is only
+   rounding noise (about 1e-14 dB) is treated as 0 dB. The library
    errors (`fdr337:noPassband`) instead of guessing; add a breakpoint where the
    attenuation reaches 0 dB or a few dB. `FDR_ModelII_vector_rev2` also errors
-   on such curves.
+   on flat inner slopes, but it runs on rippled masks.
 5. Attenuation is clamped at 0 dB. A curve never has gain. An inferred outer
    slope that would reduce attenuation (falling outermost points) is set to 0
    with a warning.

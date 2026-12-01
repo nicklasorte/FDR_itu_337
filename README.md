@@ -67,9 +67,16 @@ Both curves use the convention of `FDR_ModelII_app` and
   innermost breakpoints until it reaches 0 dB, then stays at 0 dB to the
   center. If the innermost breakpoint is attenuated and that slope doesn't
   bring it to 0 dB within 6 decades inside the breakpoint (flat, rising, or
-  nearly flat), the curve has no real passband and the call errors
-  (`fdr337:noPassband`). An innermost attenuation that is only rounding noise
-  (about 1e-14 dB) is treated as 0 dB.
+  nearly flat):
+  - below 3 dB (inside the 3 dB passband, as in a measured mask with in-band
+    ripple), the region inside it is taken as 0 dB, with a warning
+    (`fdr337:passbandRipple`);
+  - at 3 dB or more, the curve has no real passband and the call errors
+    (`fdr337:noPassband`).
+  An innermost attenuation that is only rounding noise (about 1e-14 dB) is
+  treated as 0 dB.
+- If no outer slope is given and the two outermost points have falling
+  attenuation, the outer slope is clamped to 0 dB/decade with a warning.
 - Curves are symmetric about center and never go below 0 dB attenuation.
 
 If you have −3/−20/−60 dB bandwidths, halve each bandwidth to get the
@@ -108,13 +115,17 @@ Change the function name:
 
 Results agree with `FDR_ModelII_vector_rev2` to within 0.003 dB on the
 7GHz_OOBE_FDR base station example, and they're closer to the exact integral.
-Three intentional differences, each a bug or trap in the old function:
+Intentional differences, each a bug or trap in the old function:
 
 | Input | `FDR_ModelII_vector_rev2` | `fdr_modelii_compat_rev1` |
 | --- | --- | --- |
 | Positive slope (for example +60) | Attenuation falls 60 dB/decade beyond the last point, with a warning | Attenuation rises 60 dB/decade; warns `fdr337:positiveSlope` |
-| Attenuated innermost point with a flat inner slope | Errors inside `griddedInterpolant` | Errors `fdr337:noPassband` with a fix |
-| Innermost point attenuated more than one decade of its inner slope | Correct to its grid error | Correct (an earlier version of this library was 1 dB off) |
+| No slope given and the two outermost points have falling attenuation | Extrapolates the falling slope (the curve rises back to 0 dB far out) | Clamps the outer slope to 0 and warns `fdr337:flatOuterSlope`. FDR can differ by 20 dB or more (23 dB in the review case). Give a slope. |
+| Innermost point at 3 dB or more with a flat or nearly flat inner slope | Errors inside `griddedInterpolant` | Errors `fdr337:noPassband` with a fix |
+| Innermost point below 3 dB with attenuation not falling toward the center (in-band ripple) | Runs, with a warning | Runs; 0 dB inside that point; warns `fdr337:passbandRipple` |
+| Warning and error identifiers | `FDR_ModelII_app:*` | `fdr337:*`; update `warning("off", ...)` calls and identifier checks |
+| Outer slope 0 or at most 10 dB/decade | No warning | Warns `fdr337:flatOuterSlope` or `fdr337:shallowOuterSlope` |
+| Very fine `Delta_Freq_Step` | No limit | Errors above 1e6 separations (`fdr337:tooManySeparations`) |
 
 `single_fdr_loss` is still the value at the nearest grid point. For new code,
 call `fdr_sm337_vec_rev1` with `opts.delta_f_mhz` set to the exact separation.
@@ -152,8 +163,10 @@ validators first (`MATLAB:validators:*`).
 | `max_matrix` | 2e7 | Largest node-by-separation block held in memory at once. Doesn't change results. |
 | `max_separations` | 1e6 | Most separations per call (`fdr337:tooManySeparations`). |
 
-Every option is type-checked: char, logical, complex, NaN, and Inf values
-error with `fdr337:badOption`.
+A missing or empty field takes its default (for `delta_f_mhz` that's the
+default grid). Every option is type-checked: char, logical, complex, NaN, and
+Inf values error with `fdr337:badOption`; integer, single, and sparse values
+are converted to full double.
 
 ### `fdr_sm337_vec_rev1` outputs
 
@@ -172,7 +185,9 @@ error with `fdr337:badOption`.
 | Identifier | Meaning |
 | --- | --- |
 | `fdr337:nonMonotonicLevel` | A curve's attenuation rises toward the center somewhere. Usually a typo. |
-| `fdr337:flatOuterSlope` | The outer slope is 0 dB/decade, so FDR depends on the window. Give an outer slope. |
+| `fdr337:flatOuterSlope` | The outer slope is 0 dB/decade (given, or clamped from falling outermost points), so FDR depends on the window. Give an outer slope. |
+| `fdr337:shallowOuterSlope` | The outer slope is at most 10 dB/decade, so FDR keeps changing as the window widens. |
+| `fdr337:passbandRipple` | The innermost breakpoint is below 3 dB and doesn't fall toward the center; the region inside it is taken as 0 dB. |
 | `fdr337:positiveSlope` | `fdr_modelii_compat_rev1` got a positive slope (see the table above). |
 
 ## Speed
@@ -221,9 +236,8 @@ GitHub Actions runs the suite on R2025b on every push.
 
 ## Source and history
 
-Ported from `fdr_sm337_vec_rev1` in nicklasorte/2dot7_agent_retuning (branch
-`fdr-sm337`, commit `3f35f3c`). That code was ported from
-`FDR_ModelII_vector_rev2` in nicklasorte/Basic_Functions. Changes since the
+Ported from a vectorized rewrite of `FDR_ModelII_vector_rev2` in
+nicklasorte/Basic_Functions (same curve convention). Changes since the
 port:
 
 - Segments integrate as exponentials instead of with the trapezoidal rule,

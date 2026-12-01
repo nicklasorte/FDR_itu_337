@@ -59,9 +59,14 @@ if numel(o) >= 2
 else
     s_in = s_out;                  % one breakpoint: outer slope inside too
 end
+% Passband ripple (library rule): innermost breakpoint below 3 dB whose
+% inner extension doesn't reach 0 dB within 6 decades -> 0 dB inside it.
+ripple = v(1) > 0 && v(1) < 3 && (s_in <= 0 || v(1) / s_in > 6);
 a = zeros(size(x));
 for i = 1:numel(x)
     if x(i) == 0
+        a(i) = 0;
+    elseif x(i) < o(1) && ripple
         a(i) = 0;
     elseif x(i) < o(1)
         a(i) = v(1) + s_in * log10(x(i) / o(1));
@@ -82,7 +87,7 @@ end
 
 function k = knee(off, att, slope)
 % Offset where the inner extension reaches 0 dB, as a quadrature waypoint
-% (empty when the innermost breakpoint is already at 0 dB).
+% (empty when the innermost breakpoint is already at 0 dB or for ripple).
 f = fliplr(off(off > 0)); a = fliplr(att(off > 0));
 if a(1) == 0
     k = [];
@@ -93,5 +98,9 @@ if numel(f) >= 2
 else
     s_in = abs(slope);
 end
-k = f(1) * 10^(-a(1) / s_in);
+if s_in <= 0 || a(1) / s_in > 6
+    k = [];
+else
+    k = f(1) * 10^(-a(1) / s_in);
+end
 end

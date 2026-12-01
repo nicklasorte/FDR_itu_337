@@ -27,8 +27,9 @@ function bw_mhz = fdr_curve_bandwidth_rev1(c, a_db)
 
 arguments
     c (1,1) struct
-    a_db (1,1) double {mustBePositive, mustBeFinite}
+    a_db (1,1) {mustBeNumeric, mustBeReal, mustBePositive, mustBeFinite}
 end
+a_db = double(a_db);
 x = c.F.GridVectors{1};             % log10(offset) of the curve's points
 a = c.F.Values;                     % attenuation (dB) at those points
 k = find(a >= a_db, 1);             % first point at or above a_db

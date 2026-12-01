@@ -37,15 +37,17 @@ function df_req_mhz = fdr_required_offset_rev1(delta_f_mhz, fdr_db, fdr_req_db)
 %   See also fdr_sm337_vec_rev1.
 
 arguments
-    delta_f_mhz (:,1) double {mustBeFinite, mustBeNonnegative}
-    fdr_db (:,1) double {mustBeFinite}
+    delta_f_mhz (:,1) {mustBeNumeric, mustBeReal, mustBeFinite, mustBeNonnegative}
+    fdr_db (:,1) {mustBeNumeric, mustBeReal, mustBeFinite}
     fdr_req_db {mustBeNonNan}
 end
 % Reject char/logical/complex requirements: '40' would become [52 48].
 if ~isnumeric(fdr_req_db) || ~isreal(fdr_req_db)
     error("fdr337:badRequirement", "fdr_req_db must be real numbers (dB).");
 end
-fdr_req_db = double(fdr_req_db);
+fdr_req_db = double(full(fdr_req_db));
+delta_f_mhz = double(full(delta_f_mhz));        % char/logical rejected above
+fdr_db = double(full(fdr_db));
 if numel(delta_f_mhz) ~= numel(fdr_db) || numel(delta_f_mhz) < 2
     error("fdr337:badCurve", ...
         "delta_f_mhz and fdr_db need the same length, at least 2 points.");

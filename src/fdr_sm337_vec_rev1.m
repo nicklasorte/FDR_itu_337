@@ -90,8 +90,9 @@ function [fdr_db, delta_f_mhz, otr_db, info] = fdr_sm337_vec_rev1(tx_off_mhz, tx
 %   around each center. Every point where either curve's slope changes is
 %   a node. Between nodes each curve is linear in dB against log10 of its
 %   own offset, which is close to, but not exactly, linear in dB against f;
-%   each segment is integrated as an exponential (linear in dB against f),
-%   which is exact across steep steps, and the log-spaced fill makes the
+%   each segment is integrated as an exponential (linear in dB against f;
+%   the rule of fdr_logtrap_rev1, applied to dB values by the local
+%   function logtrap_db), which is exact across steep steps, and the log-spaced fill makes the
 %   remaining curvature error small (0.0002 dB at the default density on
 %   the test cases). This resolves sub-kHz breakpoints next to a window
 %   of hundreds of MHz without a uniform grid, and all separations in a
@@ -114,8 +115,7 @@ function [fdr_db, delta_f_mhz, otr_db, info] = fdr_sm337_vec_rev1(tx_off_mhz, tx
 %
 %   Source: Rec. ITU-R SM.337-6 (10/2008), Annex 1, eqs. (1) to (6),
 %   https://www.itu.int/rec/R-REC-SM.337-6-200810-I/en
-%   Ported from nicklasorte/2dot7_agent_retuning (branch fdr-sm337, commit
-%   3f35f3c), itself from nicklasorte/Basic_Functions
+%   Ported from a vectorized rewrite of nicklasorte/Basic_Functions
 %   FDR_ModelII_vector_rev2 (same curve convention). Changes since the
 %   port: exponential segment integration (fdr_logtrap_rev1), knee nodes,
 %   per-separation default window, and the fixes from the red team review
@@ -146,8 +146,11 @@ if isempty(opts.delta_f_mhz)
     % fails fast instead of allocating hundreds of millions of values.
     df_max = max_off + 1;
     n_df = floor(df_max / opts.step_mhz) + 1;
-    check_count(n_df, opts.max_separations);
+    check_count(n_df, opts.max_separations);        % before allocating
     delta_f_mhz = (0:opts.step_mhz:df_max).';
+    % The colon operator can include df_max within a tolerance, one more
+    % point than the floor estimate (second red team review, RT-19).
+    check_count(numel(delta_f_mhz), opts.max_separations);
 else
     delta_f_mhz = opts.delta_f_mhz(:);              % any shape -> column
     check_count(numel(delta_f_mhz), opts.max_separations);

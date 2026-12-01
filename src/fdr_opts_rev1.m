@@ -11,7 +11,7 @@ function opts = fdr_opts_rev1(opts)
 %   including char and complex values, which MATLAB would otherwise
 %   convert to numbers without warning (char '5' is the number 53).
 %
-%   Fields and defaults:
+%   Fields and defaults (a missing or empty field takes its default):
 %     delta_f_mhz      []    Separations (MHz) to evaluate. Empty means
 %                            0 : step_mhz : (largest breakpoint offset + 1).
 %                            Real numeric, finite. Integer types are
@@ -61,9 +61,12 @@ if ~isempty(extra)
         "Unknown option ""%s"". Valid options: %s.", extra{1}, strjoin(names, ", "));
 end
 
-% ---- Fill in the defaults for missing fields.
+% ---- Fill in the defaults for missing or empty fields. An empty value
+% ---- means "use the default" for every field (for delta_f_mhz that is the
+% ---- default grid, so a separation list filtered to empty does not mean
+% ---- "no separations").
 for i = 1:numel(names)
-    if ~isfield(opts, names{i})
+    if ~isfield(opts, names{i}) || isempty(opts.(names{i}))
         opts.(names{i}) = def.(names{i});
     end
 end
@@ -72,7 +75,6 @@ end
 % ---- complex, NaN, and Inf; the extra conditions are per field.
 if ~isempty(opts.delta_f_mhz)
     check_real_number(opts.delta_f_mhz, "delta_f_mhz", false);
-    opts.delta_f_mhz = double(opts.delta_f_mhz);    % int32 etc. -> double
 end
 check_real_number(opts.step_mhz, "step_mhz", true);
 if opts.step_mhz <= 0
@@ -100,6 +102,15 @@ end
 check_real_number(opts.max_separations, "max_separations", true);
 if opts.max_separations < 1
     error("fdr337:badOption", "max_separations must be >= 1 (got %g).", opts.max_separations);
+end
+
+% ---- Every numeric option as full double: int32, single, and sparse
+% ---- values otherwise propagate into the outputs or fail later with
+% ---- MATLAB:mixedClasses (second red team review, RT-18).
+for i = 1:numel(names)
+    if isnumeric(opts.(names{i}))
+        opts.(names{i}) = double(full(opts.(names{i})));
+    end
 end
 end
 
