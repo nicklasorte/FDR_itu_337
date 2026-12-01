@@ -177,7 +177,7 @@ error with `fdr337:badOption`.
 
 On an Apple M-series Mac in R2025b: 0.35 s for 2501 separations against the
 253-breakpoint 7 GHz OOBE mask, 0.05 s for 301 separations with 6-point
-curves, and about 1 ms for a single separation. For large sweeps, put every
+curves, and about 1.6 ms for a single separation. For large sweeps, put every
 separation in one call; for repeated single-separation calls (Monte Carlo),
 the per-call overhead is small. Lower `pts_per_decade` for more speed (see the
 options table).
@@ -201,7 +201,7 @@ report.
 run_all_tests              % or: runtests("tests")
 ```
 
-The suite has 87 tests in five files:
+The suite has 88 tests in five files:
 
 | File | What it checks |
 | --- | --- |

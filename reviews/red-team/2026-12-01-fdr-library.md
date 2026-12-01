@@ -144,7 +144,7 @@ ef22cfa.
 | Check | Result |
 | --- | --- |
 | Suite at ef22cfa, fresh clones (both reviewers) | 60/60 pass |
-| Suite after fixes | 87/87 pass (R2025b Update 4) |
+| Suite after fixes | 87/87 pass (R2025b Update 4); 88/88 after the speed changes |
 | New regression tests against ef22cfa | 16 of 20 fail; 4 are guards that pass on both; RT-07 test hangs the old code |
 | Mutation check at ef22cfa (16 mutants) | 13 caught; survivors: 1 equivalent, window factor (M6, weak), compat window (M13) |
 | Mutants M6 and M13 after fixes | Both caught (`test_f4_default_window_value_closed_form`, `test_f4_compat_window_closed_form`) |
