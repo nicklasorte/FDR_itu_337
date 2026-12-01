@@ -42,7 +42,7 @@ end
 
 % ---------------- example script ----------------
 function test_example_runs(tc)
-f = fullfile(tc.TestData.root, "examples", "example_fdr_basic_rev1.m");
+f = fullfile(tc.TestData.root, "examples", "example_fdr_basic_rev1.m"); %#ok<NASGU> used by evalc
 out = evalc("run(f)");
 tc.verifySubstring(out, "OTR (eq. 4)");
 tc.verifySubstring(out, "Separation for FDR >= 40 dB");

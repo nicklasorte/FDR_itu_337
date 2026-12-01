@@ -29,6 +29,39 @@ df_req_mhz = fdr_required_offset_rev1(delta_f_mhz, fdr_db, 40);  % MHz for FDR >
 A runnable version is in
 [`examples/example_fdr_basic_rev1.m`](examples/example_fdr_basic_rev1.m).
 
+## From an EIRP or PSD mask
+
+If the transmitter spectrum is a table of absolute levels (for example EIRP
+PSD in dBm/MHz against offset from center), convert it first. This is the
+workflow in [7GHz_OOBE_FDR](https://github.com/nicklasorte/7GHz_OOBE_FDR):
+
+```matlab
+[tx_off_mhz, tx_att_db] = fdr_mask_from_psd_rev1(offset_mhz, eirp_dbm_per_mhz);
+opts = struct("delta_f_mhz", abs(tx_freq_mhz - rx_freq_mhz), ...
+    "tx_slope_db_dec", -60, "rx_slope_db_dec", -60);
+fdr_db = fdr_sm337_vec_rev1(tx_off_mhz, tx_att_db, rx_off_mhz, rx_att_db, opts);
+```
+
+`fdr_mask_from_psd_rev1` errors if the peak isn't at 0 MHz or if the mask has
+NaN gaps. Fix the mask; don't take absolute values.
+
+## Replacing `FDR_ModelII_vector_rev2` in existing scripts
+
+`fdr_modelii_compat_rev1` takes the same inputs and returns the same outputs
+as `FDR_ModelII_vector_rev2`. Change the function name and nothing else:
+
+```matlab
+[FDR_dB,ED,VD,OTR,DeltaFreq,single_fdr_loss,trans_mask] = fdr_modelii_compat_rev1( ...
+    app,freq_sep,array_tx_rf,array_rx_if,array_tx_mask,array_rx_loss, ...
+    tx_extrap_loss,rx_extrap_loss,Delta_Freq_Step);
+```
+
+Results agree with `FDR_ModelII_vector_rev2` to within 0.003 dB on the
+7GHz_OOBE_FDR base station example, and they're closer to the exact integral.
+`single_fdr_loss` is still the value at the nearest grid point, as before. For
+new code, call `fdr_sm337_vec_rev1` with `opts.delta_f_mhz` set to the exact
+separation instead.
+
 ## What it computes
 
 $$
@@ -72,6 +105,9 @@ All functions are in `src/`. Errors use the `fdr337:` identifier prefix.
 | --- | --- |
 | [`fdr_sm337_vec_rev1`](src/fdr_sm337_vec_rev1.m) | Main entry point. FDR (dB) at every separation, plus OTR and `info`. |
 | [`fdr_required_offset_rev1`](src/fdr_required_offset_rev1.m) | Smallest separation (MHz) whose FDR meets a required value, holding at all larger separations. |
+| [`fdr_mask_from_psd_rev1`](src/fdr_mask_from_psd_rev1.m) | Converts an absolute PSD or EIRP mask (dB units against offset) to the curve convention. |
+| [`fdr_modelii_compat_rev1`](src/fdr_modelii_compat_rev1.m) | Drop-in replacement for `FDR_ModelII_vector_rev2` (same inputs and outputs). |
+| [`fdr_logtrap_rev1`](src/fdr_logtrap_rev1.m) | Column-wise integral, exponential (linear in dB) between nodes. |
 | [`fdr_opts_rev1`](src/fdr_opts_rev1.m) | Fills defaults for `opts` and rejects unknown fields. |
 | [`fdr_check_curve_rev1`](src/fdr_check_curve_rev1.m) | Validates one curve. |
 | [`fdr_make_curve_rev1`](src/fdr_make_curve_rev1.m) | Builds the curve struct used internally. |
@@ -122,11 +158,13 @@ report.
 run_all_tests              % or: runtests("tests")
 ```
 
-The suite checks equation (2) against an independent adaptive-quadrature
-oracle, against a closed form for power-law curves, and on masks with sub-kHz
-breakpoints. It also checks equations (3), (4), and (6), and convergence,
-symmetry, and every input error. GitHub Actions runs the suite on R2025b on
-every push.
+The suite has 60 tests. It checks equation (2) against an independent
+adaptive-quadrature oracle, against a closed form for power-law curves, on
+masks with sub-kHz breakpoints, and on the 7GHz_OOBE_FDR base station OOBE
+mask. It checks equations (3), (4), and (6), agreement with
+`FDR_ModelII_vector_rev2` (vendored in `tests/legacy/` as a test-only oracle),
+convergence, symmetry, and every input error. GitHub Actions runs the suite
+on R2025b on every push.
 
 ## Requirements
 
@@ -136,4 +174,7 @@ every push.
 
 Ported from `fdr_sm337_vec_rev1` in nicklasorte/2dot7_agent_retuning (branch
 `fdr-sm337`, commit `3f35f3c`). That code was ported from
-`FDR_ModelII_vector_rev2` in nicklasorte/Basic_Functions.
+`FDR_ModelII_vector_rev2` in nicklasorte/Basic_Functions. One change: segments
+integrate as exponentials instead of with the trapezoidal rule. The
+trapezoidal rule read FDR up to 0.12 dB low on masks with steep channel-edge
+steps.

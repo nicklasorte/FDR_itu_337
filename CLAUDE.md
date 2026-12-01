@@ -15,6 +15,10 @@ repository: public and cleared material only.
    separations.
 4. To get the separation that meets a required FDR, pass the FDR curve to
    `fdr_required_offset_rev1`. Use a fine grid (for example 0.1 MHz).
+5. If the TX spectrum is an absolute EIRP or PSD table, convert it with
+   `fdr_mask_from_psd_rev1` first.
+6. To update an old script that calls `FDR_ModelII_vector_rev2`, replace the
+   name with `fdr_modelii_compat_rev1`. Same inputs and outputs.
 
 ### Getting the inputs right
 
@@ -52,7 +56,8 @@ repository: public and cleared material only.
 | Path | Contents |
 | --- | --- |
 | `src/` | Library functions |
-| `tests/` | `test_fdr_rev1.m` (equation checks), `test_fdr_api_rev1.m` (interface), `fdr_sm337_reference_rev1.m` (quadrature oracle, tests only) |
+| `tests/` | `test_fdr_rev1.m` (equation checks), `test_fdr_api_rev1.m` (interface), `test_fdr_workflow_rev1.m` (PSD masks, legacy compatibility, 7 GHz OOBE example), `fdr_sm337_reference_rev1.m` (quadrature oracle), `fixture_7ghz_oobe_mask_rev1.m` |
+| `tests/legacy/` | `FDR_ModelII_vector_rev2.m`, test-only oracle. Don't call it from `src/`. |
 | `examples/` | Runnable examples |
 | `docs/METHOD.md` | Equations, curve model, integration method, accuracy checks |
 | `setup_fdr337_rev1.m` | Adds `src/` to the path |
