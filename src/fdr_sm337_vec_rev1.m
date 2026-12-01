@@ -88,9 +88,12 @@ function [fdr_db, delta_f_mhz, otr_db, info] = fdr_sm337_vec_rev1(tx_off_mhz, tx
 %   separation: every TX breakpoint and knee, every RX breakpoint and knee
 %   shifted to -df (where |H(f + df)|^2 peaks), and a log-spaced fill
 %   around each center. Every point where either curve's slope changes is
-%   a node, so between nodes each curve, and their product, is linear in
-%   dB. Each segment then integrates exactly as an exponential with
-%   fdr_logtrap_rev1. This resolves sub-kHz breakpoints next to a window
+%   a node. Between nodes each curve is linear in dB against log10 of its
+%   own offset, which is close to, but not exactly, linear in dB against f;
+%   each segment is integrated as an exponential (linear in dB against f),
+%   which is exact across steep steps, and the log-spaced fill makes the
+%   remaining curvature error small (0.0002 dB at the default density on
+%   the test cases). This resolves sub-kHz breakpoints next to a window
 %   of hundreds of MHz without a uniform grid, and all separations in a
 %   block integrate as one matrix operation. The numerator uses the same
 %   column of nodes as the denominator, so both use the same window.

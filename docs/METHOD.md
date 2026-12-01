@@ -32,7 +32,12 @@ Each curve is a set of breakpoints (offset in MHz, attenuation in dB):
    0 dB down to the center. When the innermost breakpoint is already at 0 dB,
    the knee is that breakpoint.
 4. If the innermost breakpoint is attenuated and the inner slope is zero or
-   negative, the curve never reaches its own 0 dB on-tune point. The library
+   negative, or so shallow that the knee is more than 6 decades inside the
+   breakpoint, the curve never reaches (or never usefully reaches) its own
+   0 dB on-tune point. A slope just above flat put the knee at 1e-270 MHz,
+   built over 200000 nodes, or underflowed and crashed. An innermost
+   attenuation that is only rounding noise (about 1e-14 dB) is treated as
+   0 dB. The library
    errors (`fdr337:noPassband`) instead of guessing; add a breakpoint where the
    attenuation reaches 0 dB or a few dB. `FDR_ModelII_vector_rev2` also errors
    on such curves.
@@ -67,9 +72,12 @@ wrong in either direction. Raising `pts_per_decade` doesn't fix that, because
 the fill never reaches inside the knee (red team review RT-01).
 
 Each segment between two nodes integrates as an exponential, that is, linear
-in dB (`fdr_logtrap_rev1`): h × (y₂ − y₁) / ln(y₂ / y₁). This is exact when
-the level is linear in dB across the segment, which holds across a steep mask
-step. The trapezoidal rule doesn't: across a 52 dB drop in 0.1 MHz it counts
+in dB against f (`fdr_logtrap_rev1`): h × (y₂ − y₁) / ln(y₂ / y₁). This is
+exact when the level is linear in dB against f across the segment. The curve
+model is linear in dB against log10 of the offset, so the rule is exact only
+in the limit of short segments; across a steep step (a short segment with a
+large drop) it is effectively exact, and elsewhere the log-spaced fill keeps
+the curvature error small (see the density table under Speed). The trapezoidal rule doesn't: across a 52 dB drop in 0.1 MHz it counts
 about six times the true power in that segment. On the 7GHz_OOBE_FDR base
 station mask, that error read FDR up to 0.12 dB low at 75 to 90 MHz, where the
 extra in-band power couples through the receiver skirt. With exponential

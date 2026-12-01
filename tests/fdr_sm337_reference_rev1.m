@@ -17,8 +17,8 @@ if nargin < 7, tx_slope = []; end
 if nargin < 8, rx_slope = []; end
 p = @(f) 10 .^ (-curve_db(tx_off, tx_att, tx_slope, f) / 10);
 h2 = @(f) 10 .^ (-curve_db(rx_off, rx_att, rx_slope, f) / 10);
-bt = tx_off(tx_off > 0);
-br = rx_off(rx_off > 0);
+bt = [tx_off(tx_off > 0), knee(tx_off, tx_att, tx_slope)];
+br = [rx_off(rx_off > 0), knee(rx_off, rx_att, rx_slope)];
 if isscalar(f_lim)
     f_lim = repmat(f_lim, size(delta_f));
 end
@@ -78,4 +78,20 @@ for i = 1:numel(x)
     end
 end
 a = max(a, 0);
+end
+
+function k = knee(off, att, slope)
+% Offset where the inner extension reaches 0 dB, as a quadrature waypoint
+% (empty when the innermost breakpoint is already at 0 dB).
+f = fliplr(off(off > 0)); a = fliplr(att(off > 0));
+if a(1) == 0
+    k = [];
+    return
+end
+if numel(f) >= 2
+    s_in = (a(2) - a(1)) / log10(f(2) / f(1));
+else
+    s_in = abs(slope);
+end
+k = f(1) * 10^(-a(1) / s_in);
 end

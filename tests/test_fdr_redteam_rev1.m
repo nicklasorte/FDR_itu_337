@@ -253,3 +253,36 @@ function test_bandwidth_exact_far_crossing(tc)
 c = fdr_make_curve_rev1([10 1 0], [2 0 0], 0.5, "TX");
 tc.verifyEqual(fdr_curve_bandwidth_rev1(c, 3), 2000, "RelTol", 1e-12);
 end
+
+% ------- Second review, RT-12: rounding-noise innermost attenuation -------
+function test_rt12_rounding_noise_att1(tc)
+% att(1) = 3.55e-15 dB put the knee on the breakpoint in floating point and
+% griddedInterpolant failed ("Sample points must be unique").
+c = fdr_make_curve_rev1([30 10.5 0], [20 3.55e-15 0], [], "TX");
+tc.verifyEqual(c.knee, 10.5);
+td = tc.TestData;
+f_noise = fdr_sm337_vec_rev1([30 10.5 0], [20 3.55e-15 0], td.rx_off, td.rx_att, ...
+    struct("delta_f_mhz", [0 10]));
+f_zero = fdr_sm337_vec_rev1([30 10.5 0], [20 0 0], td.rx_off, td.rx_att, ...
+    struct("delta_f_mhz", [0 10]));
+tc.verifyEqual(f_noise, f_zero, "AbsTol", 1e-9);   % noise changes nothing
+end
+
+% ------- Second review, RT-13: inner slope just above flat -------
+function test_rt13_nearly_flat_inner_slope_errors(tc)
+% 45 dB at 5 MHz falling 0.08 dB/decade inward: the knee underflowed to
+% 0 MHz and griddedInterpolant crashed; at 0.17 dB/decade it sat at
+% 2.4e-270 MHz with 217869 template nodes. Both now error noPassband.
+td = tc.TestData;
+tc.verifyError(@() fdr_sm337_vec_rev1([20 5 0], [45 44.95 0], td.rx_off, td.rx_att, ...
+    struct("delta_f_mhz", 0)), "fdr337:noPassband");
+tc.verifyError(@() fdr_make_curve_rev1([20 5 0], [45 44.9 0], [], "TX"), "fdr337:noPassband");
+end
+
+function test_rt13_six_decade_limit_boundary(tc)
+% 60 dB at 1 MHz, outer slope 10 dB/decade, single breakpoint: the knee is
+% exactly 6 decades in (allowed). 61 dB is 6.1 decades (error).
+c = fdr_make_curve_rev1([1 0], [60 0], 10, "TX");
+tc.verifyEqual(c.knee, 1e-6, "RelTol", 1e-12);
+tc.verifyError(@() fdr_make_curve_rev1([1 0], [61 0], 10, "TX"), "fdr337:noPassband");
+end

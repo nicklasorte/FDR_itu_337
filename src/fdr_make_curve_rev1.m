@@ -26,7 +26,9 @@ function c = fdr_make_curve_rev1(off, att, slope_db_dec, tag)
 %                 innermost breakpoint until it reaches 0 dB
 %     c.knee      offset (MHz) where that inner extension reaches 0 dB. The
 %                 curve is flat at 0 dB inside it. Equals c.off(1) when the
-%                 innermost breakpoint is already at 0 dB.
+%                 innermost breakpoint is already at 0 dB. At most 6
+%                 decades inside the innermost breakpoint (else noPassband).
+%     c.log_knee  log10(c.knee), kept exactly as computed
 %     c.F         griddedInterpolant of attenuation (dB) against
 %                 log10(offset). It holds the whole curve model: the knee
 %                 (0 dB), the breakpoints, and a point 30 decades past the
@@ -49,10 +51,13 @@ function c = fdr_make_curve_rev1(off, att, slope_db_dec, tag)
 %     fdr337:needSlope    one nonzero breakpoint and no slope given
 %     fdr337:badSlope     slope is not a finite real scalar
 %     fdr337:noPassband   the innermost breakpoint is attenuated but the
-%                         inner slope doesn't fall toward the center, so
-%                         the curve never reaches its own 0 dB on-tune
-%                         point. Add a breakpoint where the attenuation
-%                         reaches 0 dB (or a few dB) inside it.
+%                         inner slope doesn't bring it to 0 dB within 6
+%                         decades inside it (flat, rising, or nearly flat
+%                         slope), so the curve has no real passband. Add a
+%                         breakpoint where the attenuation reaches 0 dB (or
+%                         a few dB) inside it. An innermost attenuation that
+%                         is only rounding noise (about 1e-14 dB) is
+%                         treated as 0 dB.
 %
 %   Warning:
 %     fdr337:flatOuterSlope  outer slope is 0 dB/decade: the level never
@@ -107,22 +112,42 @@ else
 end
 
 % ---- Knee: where the inner extension reaches 0 dB. Solve
-% ---- att(1) + slope_in * (log10(knee) - logf(1)) = 0 for knee.
+% ---- att(1) + slope_in * (log10(knee) - logf(1)) = 0 for knee, so the knee
+% ---- lies att(1)/slope_in decades inside the innermost breakpoint.
+max_knee_decades = 6;                   % see fdr337:noPassband below
+if c.att(1) > 0 && c.slope_in > 0
+    knee_decades = c.att(1) / c.slope_in;
+else
+    knee_decades = Inf;                 % flat or rising: never reaches 0 dB
+end
+c.log_knee = c.logf(1) - knee_decades;    % log10(knee), used directly so
+                                           % no 10^ / log10 round trip
 if c.att(1) == 0
     c.knee = c.off(1);                  % already at 0 dB: flat inside
-elseif c.slope_in > 0
-    c.knee = 10 ^ (c.logf(1) - c.att(1) / c.slope_in);
+    c.log_knee = c.logf(1);
+elseif c.log_knee >= c.logf(1)
+    % att(1) is rounding noise (about 1e-14 dB): the knee rounds onto the
+    % breakpoint itself. Treat the breakpoint as the 0 dB edge; a repeated
+    % point would make griddedInterpolant fail (second red team review,
+    % RT-12).
+    c.knee = c.off(1);
+    c.log_knee = c.logf(1);
+elseif knee_decades <= max_knee_decades
+    c.knee = 10 ^ c.log_knee;
 else
-    % Innermost point is attenuated, and the slope doesn't fall toward the
-    % center (flat or rising), so the curve can't reach 0 dB at 0 MHz.
-    % FDR_ModelII_vector_rev2 errors on the same input; earlier versions of
-    % this library returned 0 dB at exactly 0 MHz and gave FDR up to 18 dB
-    % wrong (red team review 2026-12-01, RT-02).
+    % The attenuation doesn't fall toward the center (flat or rising inner
+    % slope), or falls so slowly that it reaches 0 dB more than 6 decades
+    % inside the innermost breakpoint. Neither is a physical passband: a
+    % flat slope never reaches the curve's own 0 dB on-tune point, and a
+    % slope just above flat put the knee at 1e-270 MHz, built 200000+
+    % nodes, or underflowed to 0 and crashed (red team RT-02, RT-13).
+    % FDR_ModelII_vector_rev2 also errors on flat inner slopes.
     error("fdr337:noPassband", ...
-        "%s curve: the innermost breakpoint (%g MHz) has %g dB attenuation but the " + ...
-         "attenuation doesn't fall toward the center, so the curve never reaches " + ...
-         "its 0 dB on-tune point. Add a breakpoint inside %g MHz where the " + ...
-         "attenuation is 0 dB or a few dB.", tag, c.off(1), c.att(1), c.off(1));
+        "%s curve: the innermost breakpoint (%g MHz) has %g dB attenuation, and " + ...
+         "the attenuation inside it doesn't fall to 0 dB within %d decades " + ...
+         "(inner slope %g dB/decade). Add a breakpoint inside %g MHz where the " + ...
+         "attenuation is 0 dB or a few dB.", tag, c.off(1), c.att(1), ...
+         max_knee_decades, c.slope_in, c.off(1));
 end
 
 % ---- One interpolant for the whole curve, in log10(offset):
@@ -134,8 +159,8 @@ end
 % ---- its inputs on every call; griddedInterpolant is built once and reused.
 x = c.logf;
 a = c.att;
-if c.att(1) > 0
-    x = [log10(c.knee), x];             % knee: where the level reaches 0 dB
+if c.log_knee < c.logf(1)
+    x = [c.log_knee, x];                % knee: where the level reaches 0 dB
     a = [0, a];
 end
 far_decades = 30;

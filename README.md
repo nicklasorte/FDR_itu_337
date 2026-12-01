@@ -66,8 +66,10 @@ Both curves use the convention of `FDR_ModelII_app` and
 - Inside the innermost breakpoint, the level continues at the slope of the two
   innermost breakpoints until it reaches 0 dB, then stays at 0 dB to the
   center. If the innermost breakpoint is attenuated and that slope doesn't
-  fall toward the center, the curve can't reach its 0 dB on-tune point, and
-  the call errors (`fdr337:noPassband`).
+  bring it to 0 dB within 6 decades inside the breakpoint (flat, rising, or
+  nearly flat), the curve has no real passband and the call errors
+  (`fdr337:noPassband`). An innermost attenuation that is only rounding noise
+  (about 1e-14 dB) is treated as 0 dB.
 - Curves are symmetric about center and never go below 0 dB attenuation.
 
 If you have −3/−20/−60 dB bandwidths, halve each bandwidth to get the
