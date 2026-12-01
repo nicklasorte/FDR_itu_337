@@ -18,6 +18,7 @@ root = fileparts(fileparts(mfilename("fullpath")));
 tc.TestData.paths = path;
 addpath(genpath(fullfile(root, "src")));
 addpath(fullfile(root, "tests"));
+addpath(fullfile(root, "tests", "legacy"));      % FDR_ModelII_vector_rev2 oracle
 % Synthetic test curves (not system data). tx_a is a typical pulsed-radar
 % emission mask; tx_subkhz has sub-kHz inner breakpoints that a uniform
 % grid can't resolve; rx is a representative receiver selectivity.
@@ -259,8 +260,8 @@ tc.verifyError(@() fdr_sm337_vec_rev1([1 2 0], [3 0 0], td.rx_off, td.rx_att), .
 end
 
 function test_against_fdr_modelii_vector_rev2(tc)
-% Cross-check with nicklasorte/Basic_Functions FDR_ModelII_vector_rev2 on
-% a case its uniform grid can handle. Skipped when it isn't on the path.
+% Cross-check with FDR_ModelII_vector_rev2 (tests/legacy) on a case its
+% uniform grid can handle.
 tc.assumeTrue(exist("FDR_ModelII_vector_rev2", "file") == 2, ...
     "FDR_ModelII_vector_rev2 not on the path");
 td = tc.TestData;
