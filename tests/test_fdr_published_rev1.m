@@ -65,7 +65,7 @@ function test_acir_3gpp_equal_bandwidths(tc)
 % across the adjacent channel (5-15 MHz), 300 dB beyond. RX: 0 dB in
 % channel, ACS dB from 5 to 25 MHz, 300 dB beyond.
 b = 10;                                   % channel bandwidth (MHz)
-d = 1e-6;                                 % step width (MHz), negligible
+d = 1e-9;                                 % step width (MHz)
 for pair = [45 33; 45 45; 30 50].'        % [ACLR; ACS] in dB, examples
     aclr = pair(1); acs = pair(2);
     [tx_off, tx_att] = stepped_curve([b/2, 3*b/2, 100], [aclr, 300, 300], d);
@@ -73,8 +73,10 @@ for pair = [45 33; 45 45; 30 50].'        % [ACLR; ACS] in dB, examples
     o = struct("delta_f_mhz", b, "tx_slope_db_dec", 0, "rx_slope_db_dec", 0);
     f = fdr_sm337_vec_rev1(tx_off, tx_att, rx_off, rx_att, o);
     a = 10^(-aclr/10); s = 10^(-acs/10);
-    % Exact for these masks (hand-derived; steps and 300 dB regions add
-    % < 1e-6 relative):
+    % Exact for these masks (hand-derived). Each step holds about
+    % d/ln(10^(L/10)) MHz of power, about 1e-10 MHz here, so the steps and
+    % the 300 dB regions change FDR by less than 1e-5 dB. (With d = 1e-6
+    % MHz the steps alone moved FDR by 0.001 dB at ACLR = ACS = 45 dB.)
     %   numerator   = b (channel) + 2*b*a (both leakage bands)
     %   denominator = b*a (TX leakage in RX channel)
     %               + b*s (TX channel in RX ACS region)
@@ -88,12 +90,15 @@ end
 
 % ---------------- 2. NTIA TM 09-461 FDR.m ----------------
 function test_tm09461_cochannel(tc)
-% Near-rectangular curves (flat to B/2, then 300 dB/decade). FDR.m in TM
-% 09-461 gives max(0, 10*log10(Btx/Brx)).
+% Near-rectangular curves: flat to B/2, then 2000 dB/decade. FDR.m in TM
+% 09-461 gives max(0, 10*log10(Btx/Brx)), which assumes rectangular
+% filters. Skirt power is about (B/2)/(n-1) per side for a slope of 10*n
+% dB/decade, so with 300 dB/decade skirts and Btx = Brx = 10 MHz the true
+% OTR is 0.074 dB, not 0. At 2000 dB/decade it is about 0.011 dB.
 for bw = [20 1; 1 20; 10 10; 40 2.5].'        % [Btx; Brx] (MHz)
     btx = bw(1); brx = bw(2);
-    [~, ~, otr] = fdr_sm337_vec_rev1([5*btx, btx/2, 0], [300*log10(10), 0, 0], ...
-        [5*brx, brx/2, 0], [300*log10(10), 0, 0], struct("delta_f_mhz", 0));
+    [~, ~, otr] = fdr_sm337_vec_rev1([5*btx, btx/2, 0], [2000, 0, 0], ...
+        [5*brx, brx/2, 0], [2000, 0, 0], struct("delta_f_mhz", 0));
     expected = max(0, 10*log10(btx/brx));     % TM 09-461 FDR.m
     tc.verifyEqual(otr, expected, "AbsTol", 0.05, sprintf("Btx %g, Brx %g", btx, brx));
 end
